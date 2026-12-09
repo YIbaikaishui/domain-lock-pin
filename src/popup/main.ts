@@ -1,4 +1,9 @@
 import {
+  chromePermissions,
+  hasPageNoticePermission,
+  requestPageNoticePermission,
+} from '../shared/notice'
+import {
   normalizeDomainRule,
   parseUrl,
   shouldLockTab,
@@ -22,6 +27,8 @@ const area = chromeStorageArea()
 interface State {
   config: LockConfig
   tab: chrome.tabs.Tab | null
+  /** Whether the optional `<all_urls>` permission is granted. */
+  noticeEnabled: boolean
 }
 
 let state: State = {
@@ -33,6 +40,7 @@ let state: State = {
     whitelist: [],
   },
   tab: null,
+  noticeEnabled: false,
 }
 
 let notice = ''
@@ -59,6 +67,15 @@ async function persist(next: LockConfig): Promise<void> {
   render()
 }
 
+async function enablePageNotice(): Promise<void> {
+  const granted = await requestPageNoticePermission(chromePermissions())
+  state.noticeEnabled = granted
+  if (!granted) {
+    notice = '未获得页面访问权限，页面内提示保持关闭。'
+  }
+  render()
+}
+
 function currentHost(): string {
   const parts = parseUrl(state.tab?.url)
   return parts && (parts.protocol === 'http:' || parts.protocol === 'https:')
@@ -68,11 +85,11 @@ function currentHost(): string {
 
 function lockReason(config: LockConfig): string {
   const tab = state.tab
-  if (!tab) return 'No active tab'
+  if (!tab) return '无活动标签页'
   const host = currentHost()
-  if (config.autoLockAllPinned && tab.pinned) return 'Pinned tab (auto-lock)'
+  if (config.autoLockAllPinned && tab.pinned) return '固定标签（自动锁定）'
   if (tab.id !== undefined && config.manualLockedTabIds.includes(tab.id)) {
-    return 'Locked manually'
+    return '已手动锁定'
   }
   if (
     host &&
@@ -80,9 +97,31 @@ function lockReason(config: LockConfig): string {
       (d) => normalizeDomainRule(d) === host,
     )
   ) {
-    return `Domain locked (${host})`
+    return `域名已锁定（${host}）`
   }
-  return 'Not locked'
+  return '未锁定'
+}
+
+function permissionCard(): HTMLElement {
+  const card = el('section', 'card permission-card')
+
+  const copy = el('div', 'permission-copy')
+  copy.append(
+    el('strong', undefined, '页面内提示'),
+    el('span', undefined, '弹回锁定页时在右下角提示，避免误以为浏览器故障。'),
+  )
+  card.append(copy)
+
+  if (state.noticeEnabled) {
+    card.append(el('span', 'permission-status on', '已开启'))
+  } else {
+    const enable = button('开启页面内提示', 'primary permission-button')
+    enable.addEventListener('click', () => {
+      void enablePageNotice()
+    })
+    card.append(enable)
+  }
+  return card
 }
 
 function statusCard(config: LockConfig): HTMLElement {
@@ -100,8 +139,8 @@ function statusCard(config: LockConfig): HTMLElement {
   const favicon = el('div', 'favicon', (host[0] ?? '?').toUpperCase())
   const siteText = el('div', 'site-text')
   siteText.append(
-    el('div', 'site-host', host || 'Browser page'),
-    el('div', 'site-title', tab?.title ?? 'No title'),
+    el('div', 'site-host', host || '浏览器页面'),
+    el('div', 'site-title', tab?.title ?? '无标题'),
   )
   site.append(favicon, siteText)
   card.append(site)
@@ -110,18 +149,18 @@ function statusCard(config: LockConfig): HTMLElement {
   const lockBadge = el(
     'span',
     locked ? 'badge locked' : 'badge',
-    locked ? '● Locked' : '○ Unlocked',
+    locked ? '● 已锁定' : '○ 未锁定',
   )
   lockBadge.title = reason
   badges.append(lockBadge)
-  if (tab?.pinned) badges.append(el('span', 'badge pinned', 'Pinned'))
+  if (tab?.pinned) badges.append(el('span', 'badge pinned', '已固定'))
   card.append(badges)
   card.append(el('div', 'lock-reason', reason))
 
   const row = el('div', 'btn-row')
   const manualLocked =
     tab?.id !== undefined && config.manualLockedTabIds.includes(tab.id)
-  const lockButton = button(manualLocked ? 'Unlock this tab' : 'Lock this tab', 'primary')
+  const lockButton = button(manualLocked ? '解锁当前标签' : '锁定当前标签', 'primary')
   lockButton.disabled = !usable
   lockButton.addEventListener('click', () => {
     if (!usable || tab?.id === undefined) return
@@ -134,7 +173,7 @@ function statusCard(config: LockConfig): HTMLElement {
   const domainLocked =
     !!host &&
     config.manualLockedDomains.some((d) => normalizeDomainRule(d) === host)
-  const domainButton = button(domainLocked ? 'Unlock domain' : 'Lock domain')
+  const domainButton = button(domainLocked ? '解锁整个域名' : '锁定整个域名')
   domainButton.disabled = !usable
   domainButton.addEventListener('click', () => {
     if (!usable) return
@@ -148,7 +187,7 @@ function statusCard(config: LockConfig): HTMLElement {
   card.append(row)
 
   if (config.autoLockAllPinned && tab?.pinned && !manualLocked) {
-    const hint = el('div', 'footer-note', 'Auto-lock covers every pinned tab.')
+    const hint = el('div', 'footer-note', '自动锁定已覆盖所有固定标签。')
     hint.style.marginTop = '8px'
     hint.style.textAlign = 'left'
     card.append(hint)
@@ -177,17 +216,17 @@ function toggleRow(
 
 function togglesCard(config: LockConfig): HTMLElement {
   const card = el('section', 'card')
-  card.append(el('h2', 'section-title', 'Global rules'))
+  card.append(el('h2', 'section-title', '全局规则'))
   card.append(
     toggleRow(
-      'Auto-lock all pinned tabs',
-      'Keep each pinned tab on the site it was pinned on.',
+      '自动锁定所有固定标签',
+      '让每个固定标签停留在它被固定时的网站。',
       config.autoLockAllPinned,
       (checked) => void persist({ ...config, autoLockAllPinned: checked }),
     ),
     toggleRow(
-      'Allow subdomains',
-      'Treat docs.example.com and example.com as one site.',
+      '允许子域名',
+      '将 docs.example.com 与 example.com 视为同一站点。',
       config.allowSubdomains,
       (checked) => void persist({ ...config, allowSubdomains: checked }),
     ),
@@ -205,14 +244,14 @@ function isValidDomainRule(raw: string): boolean {
 
 function whitelistCard(config: LockConfig): HTMLElement {
   const card = el('section', 'card whitelist')
-  card.append(el('h2', 'section-title', 'Allowed domains (SSO / OAuth)'))
+  card.append(el('h2', 'section-title', '允许的域名 · SSO/OAuth'))
 
   const addRow = el('div', 'add-row')
   const input = el('input')
   input.type = 'text'
   input.placeholder = 'accounts.google.com'
-  input.setAttribute('aria-label', 'Domain to allow')
-  const addButton = button('Add')
+  input.setAttribute('aria-label', '要允许的域名')
+  const addButton = button('添加')
   addRow.append(input, addButton)
   card.append(addRow)
 
@@ -221,12 +260,12 @@ function whitelistCard(config: LockConfig): HTMLElement {
 
   const submit = (): void => {
     if (!isValidDomainRule(input.value)) {
-      error.textContent = 'Enter a valid domain, e.g. accounts.google.com'
+      error.textContent = '请输入有效域名，例如 accounts.google.com'
       return
     }
     const next = addWhitelistEntry(config, normalizeDomainRule(input.value))
     if (next.whitelist.length === config.whitelist.length) {
-      error.textContent = 'That domain is already allowed.'
+      error.textContent = '该域名已在允许列表中。'
       return
     }
     error.textContent = ''
@@ -239,13 +278,13 @@ function whitelistCard(config: LockConfig): HTMLElement {
 
   const list = el('ul', 'list')
   if (config.whitelist.length === 0) {
-    list.append(el('li', 'empty', 'No extra domains allowed yet.'))
+    list.append(el('li', 'empty', '尚未添加其它允许的域名。'))
   } else {
     for (const domain of config.whitelist) {
       const item = el('li')
       item.append(el('span', undefined, domain))
       const remove = button('×', 'remove')
-      remove.title = `Remove ${domain}`
+      remove.title = `移除 ${domain}`
       remove.addEventListener('click', () => {
         void persist(removeWhitelistEntry(config, domain))
       })
@@ -263,7 +302,7 @@ function render(): void {
   const header = el('header')
   header.append(
     el('h1', undefined, 'Domain Lock Pin'),
-    el('span', 'mode', state.config.autoLockAllPinned ? 'Auto mode' : 'Manual mode'),
+    el('span', 'mode', state.config.autoLockAllPinned ? '自动模式' : '手动模式'),
   )
   root.append(header)
 
@@ -276,20 +315,24 @@ function render(): void {
   }
 
   root.append(
+    permissionCard(),
     statusCard(state.config),
     togglesCard(state.config),
     whitelistCard(state.config),
-    el('div', 'footer-note', 'Off-site links open in a new tab.'),
+    el('div', 'footer-note', '外站链接自动开新标签。'),
   )
 }
 
 async function init(): Promise<void> {
   try {
-    const tabs = await chrome.tabs.query({ active: true, currentWindow: true })
-    const config = await loadConfig(area)
-    state = { config, tab: tabs[0] ?? null }
+    const [tabs, config, noticeEnabled] = await Promise.all([
+      chrome.tabs.query({ active: true, currentWindow: true }),
+      loadConfig(area),
+      hasPageNoticePermission(chromePermissions()),
+    ])
+    state = { config, tab: tabs[0] ?? null, noticeEnabled }
   } catch (error) {
-    notice = error instanceof Error ? error.message : 'Could not read the current tab.'
+    notice = error instanceof Error ? error.message : '读取当前标签页失败。'
   }
   render()
 }

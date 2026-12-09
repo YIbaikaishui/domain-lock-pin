@@ -3,7 +3,8 @@
   "name": "Domain Lock Pin",
   "version": "0.1.0",
   "description": "Keep pinned tabs on their home domain. Off-domain navigation opens in a new tab instead.",
-  "permissions": ["tabs", "webNavigation", "storage"],
+  "permissions": ["tabs", "webNavigation", "storage", "scripting"],
+  "optional_host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js",
     "type": "module"

@@ -3,6 +3,10 @@
  * from leaving their pinned site. Off-site targets are opened in a new tab.
  */
 import {
+  chromeNoticeApis,
+  showPageNotice,
+} from '../shared/notice'
+import {
   createLoopGuard,
   decideNavigation,
   shouldLockTab,
@@ -100,6 +104,8 @@ async function handleNavigate(
     // Send the destination to a fresh, unlocked tab, then restore the pinned tab.
     await chrome.tabs.create({ url: decision.openInNewTabUrl, active: true })
     await chrome.tabs.update(tabId, { url: decision.restoreUrl })
+    // Best-effort, permission-gated hint so the user is not surprised by the jump.
+    await showPageNotice(tabId, chromeNoticeApis())
   } catch (error) {
     console.warn('[domain-lock-pin] redirect failed', error)
   }
@@ -122,5 +128,6 @@ chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
     lastCommitted.set(details.tabId, decision.restoreUrl)
     await chrome.tabs.update(details.tabId, { url: decision.restoreUrl }).catch(() => undefined)
     await chrome.tabs.create({ url: decision.openInNewTabUrl, active: true }).catch(() => undefined)
+    await showPageNotice(details.tabId, chromeNoticeApis())
   })()
 })
