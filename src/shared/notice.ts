@@ -11,6 +11,8 @@ export const NOTICE_TEXT = '已弹回锁定页 · 链接已开到新标签'
 export const NOTICE_VISIBLE_MS = 2500
 export const NOTICE_FADE_MS = 300
 export const NOTICE_ELEMENT_ID = 'domain-lock-pin-notice'
+/** How long to wait for the restored document to commit before giving up. */
+export const RESTORE_COMMIT_TIMEOUT_MS = 10_000
 
 export interface PermissionQuery {
   origins?: string[]
@@ -49,6 +51,26 @@ export interface NoticeApis {
   scripting: NoticeScripting | null
 }
 
+export interface NavigationCommitDetails {
+  tabId: number
+  frameId: number
+  url: string
+}
+
+/** Minimal slice of `chrome.webNavigation.onCommitted` used by this extension. */
+export interface NavigationCommitEvent {
+  addListener(listener: (details: NavigationCommitDetails) => void): void
+  removeListener(listener: (details: NavigationCommitDetails) => void): void
+}
+
+export interface WebNavigationEvents {
+  onCommitted: NavigationCommitEvent
+}
+
+export interface RestoreNoticeApis extends NoticeApis {
+  navigation: WebNavigationEvents | null
+}
+
 function chromeGlobal(): typeof chrome | undefined {
   return typeof chrome === 'undefined' ? undefined : chrome
 }
@@ -67,6 +89,19 @@ export function chromeScripting(): NoticeScripting | null {
 
 export function chromeNoticeApis(): NoticeApis {
   return { permissions: chromePermissions(), scripting: chromeScripting() }
+}
+
+/** Returns the real `chrome.webNavigation` API, or null outside an extension. */
+export function chromeWebNavigation(): WebNavigationEvents | null {
+  const api = chromeGlobal()?.webNavigation
+  return api ? (api as unknown as WebNavigationEvents) : null
+}
+
+export function chromeRestoreNoticeApis(): RestoreNoticeApis {
+  return {
+    ...chromeNoticeApis(),
+    navigation: chromeWebNavigation(),
+  }
 }
 
 /**
@@ -148,6 +183,91 @@ export async function requestPageNoticePermission(
   } catch {
     return false
   }
+}
+
+/**
+ * Compares URLs after browser normalisation (trailing slash, default port).
+ * The fragment is ignored because Chrome may drop it while restoring.
+ */
+export function sameDocumentUrl(
+  left: string | undefined,
+  right: string | undefined,
+): boolean {
+  if (!left || !right) return false
+  try {
+    const a = new URL(left)
+    const b = new URL(right)
+    a.hash = ''
+    b.hash = ''
+    return a.href === b.href
+  } catch {
+    return left === right
+  }
+}
+
+/**
+ * Resolves true when the main frame of `tabId` commits `restoreUrl`.
+ *
+ * Register this BEFORE `chrome.tabs.update(tabId, { url: restoreUrl })`: the
+ * restore can commit before the update promise resolves, so a listener added
+ * afterwards would miss the event. One-shot: the listener is removed and the
+ * timeout cleared on the first match or on timeout.
+ */
+export function waitForRestoreCommit(
+  tabId: number,
+  restoreUrl: string,
+  navigation: WebNavigationEvents | null,
+  timeoutMs: number = RESTORE_COMMIT_TIMEOUT_MS,
+): Promise<boolean> {
+  if (!navigation) return Promise.resolve(false)
+  const onCommitted = navigation.onCommitted
+
+  return new Promise((resolve) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    function finish(committed: boolean): void {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
+      onCommitted.removeListener(listener)
+      resolve(committed)
+    }
+
+    function listener(details: NavigationCommitDetails): void {
+      if (details.tabId !== tabId || details.frameId !== 0) return
+      if (!sameDocumentUrl(details.url, restoreUrl)) return
+      finish(true)
+    }
+
+    onCommitted.addListener(listener)
+    timer = setTimeout(() => finish(false), timeoutMs)
+  })
+}
+
+/**
+ * Waits for the restored document to commit before injecting the notice.
+ *
+ * The restore navigation replaces the document, which would otherwise wipe a
+ * notice injected into the old one. Call this (without awaiting) right before
+ * `chrome.tabs.update(..., { url: restoreUrl })`, then await the returned
+ * promise afterwards; the commit listener is registered synchronously here.
+ */
+export async function showPageNoticeAfterRestore(
+  tabId: number,
+  restoreUrl: string,
+  apis: RestoreNoticeApis,
+  timeoutMs: number = RESTORE_COMMIT_TIMEOUT_MS,
+): Promise<boolean> {
+  if (!apis.scripting) return false
+  const committed = waitForRestoreCommit(
+    tabId,
+    restoreUrl,
+    apis.navigation,
+    timeoutMs,
+  )
+  if (!(await committed)) return false
+  return showPageNotice(tabId, apis)
 }
 
 /**

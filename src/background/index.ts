@@ -3,8 +3,8 @@
  * from leaving their pinned site. Off-site targets are opened in a new tab.
  */
 import {
-  chromeNoticeApis,
-  showPageNotice,
+  chromeRestoreNoticeApis,
+  showPageNoticeAfterRestore,
 } from '../shared/notice'
 import {
   createLoopGuard,
@@ -101,11 +101,17 @@ async function handleNavigate(
   lastCommitted.set(tabId, decision.restoreUrl)
 
   try {
-    // Send the destination to a fresh, unlocked tab, then restore the pinned tab.
-    await chrome.tabs.create({ url: decision.openInNewTabUrl, active: true })
+    // Start listening before the restore so a fast commit cannot slip past us.
+    const notice = showPageNoticeAfterRestore(
+      tabId,
+      decision.restoreUrl,
+      chromeRestoreNoticeApis(),
+    )
+    // Open the destination in the background: the user stays on the locked tab.
+    await chrome.tabs.create({ url: decision.openInNewTabUrl, active: false })
     await chrome.tabs.update(tabId, { url: decision.restoreUrl })
-    // Best-effort, permission-gated hint so the user is not surprised by the jump.
-    await showPageNotice(tabId, chromeNoticeApis())
+    // Best-effort, permission-gated hint, injected into the restored document.
+    await notice
   } catch (error) {
     console.warn('[domain-lock-pin] redirect failed', error)
   }
@@ -126,8 +132,13 @@ chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
     if (!guard.shouldHandle(`${details.tabId}|${details.url}`)) return
     noteBlockedTarget(details.tabId, details.url, decision.restoreUrl)
     lastCommitted.set(details.tabId, decision.restoreUrl)
+    const notice = showPageNoticeAfterRestore(
+      details.tabId,
+      decision.restoreUrl,
+      chromeRestoreNoticeApis(),
+    )
     await chrome.tabs.update(details.tabId, { url: decision.restoreUrl }).catch(() => undefined)
-    await chrome.tabs.create({ url: decision.openInNewTabUrl, active: true }).catch(() => undefined)
-    await showPageNotice(details.tabId, chromeNoticeApis())
+    await chrome.tabs.create({ url: decision.openInNewTabUrl, active: false }).catch(() => undefined)
+    await notice
   })()
 })
