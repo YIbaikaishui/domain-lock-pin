@@ -3,12 +3,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { CONFIG_KEY } from '../src/shared/storage'
 import { DEFAULT_CONFIG } from '../src/shared/rules'
 
+interface PermissionState {
+  granted: boolean
+}
+
 interface FakeChrome {
   data: Record<string, unknown>
   chrome: unknown
+  permissionsState: PermissionState
 }
 
-function installFakeChrome(tab: Record<string, unknown>): FakeChrome {
+function installFakeChrome(
+  tab: Record<string, unknown>,
+  granted = false,
+): FakeChrome {
   const data: Record<string, unknown> = {}
   const local = {
     async get(keys: string | string[] | null) {
@@ -22,12 +30,23 @@ function installFakeChrome(tab: Record<string, unknown>): FakeChrome {
       Object.assign(data, items)
     },
   }
+  const permissionsState: PermissionState = { granted }
+  const permissions = {
+    async contains() {
+      return permissionsState.granted
+    },
+    async request() {
+      permissionsState.granted = true
+      return true
+    },
+  }
   const chrome = {
     storage: { local },
     tabs: { query: async () => [tab] },
+    permissions,
   }
   ;(globalThis as Record<string, unknown>).chrome = chrome
-  return { data, chrome }
+  return { data, chrome, permissionsState }
 }
 
 async function renderPopup(): Promise<void> {
@@ -48,7 +67,7 @@ describe('popup', () => {
     document.body.innerHTML = ''
   })
 
-  it('renders the active tab, lock status and toggles', async () => {
+  it('renders the active tab, lock status and toggles in Chinese', async () => {
     installFakeChrome({
       id: 3,
       pinned: true,
@@ -58,11 +77,15 @@ describe('popup', () => {
     await renderPopup()
 
     const text = appText()
+    expect(text).toContain('自动模式')
     expect(text).toContain('example.com')
-    expect(text).toContain('Pinned tab (auto-lock)')
-    expect(text).toContain('● Locked')
+    expect(text).toContain('固定标签（自动锁定）')
+    expect(text).toContain('● 已锁定')
+    expect(text).toContain('已固定')
+    expect(text).toContain('自动锁定所有固定标签')
+    expect(text).toContain('外站链接自动开新标签。')
     expect(document.querySelectorAll('input[type="checkbox"]')).toHaveLength(2)
-    expect(text).toContain('No extra domains allowed yet.')
+    expect(text).toContain('尚未添加其它允许的域名。')
   })
 
   it('turning auto-lock off persists and unlocks the tab', async () => {
@@ -80,7 +103,8 @@ describe('popup', () => {
 
     const stored = fake.data[CONFIG_KEY] as { autoLockAllPinned: boolean }
     expect(stored.autoLockAllPinned).toBe(false)
-    expect(appText()).toContain('○ Unlocked')
+    expect(appText()).toContain('○ 未锁定')
+    expect(appText()).toContain('手动模式')
   })
 
   it('locks the tab manually and shows the reason', async () => {
@@ -91,18 +115,19 @@ describe('popup', () => {
       title: 'Example Dashboard',
     })
     await renderPopup()
-    expect(appText()).toContain('○ Unlocked')
+    expect(appText()).toContain('○ 未锁定')
 
     const lockButton = Array.from(document.querySelectorAll('button')).find(
-      (b) => b.textContent === 'Lock this tab',
+      (b) => b.textContent === '锁定当前标签',
     ) as HTMLButtonElement
     lockButton.click()
     await new Promise((resolve) => setTimeout(resolve, 0))
 
     const stored = fake.data[CONFIG_KEY] as { manualLockedTabIds: number[] }
     expect(stored.manualLockedTabIds).toEqual([3])
-    expect(appText()).toContain('● Locked')
-    expect(appText()).toContain('Locked manually')
+    expect(appText()).toContain('● 已锁定')
+    expect(appText()).toContain('已手动锁定')
+    expect(appText()).toContain('解锁当前标签')
   })
 
   it('adds and removes a whitelist domain', async () => {
@@ -117,6 +142,7 @@ describe('popup', () => {
     const input = document.querySelector('input[type="text"]') as HTMLInputElement
     input.value = 'accounts.google.com'
     const addButton = Array.from(document.querySelectorAll('.add-row button'))[0] as HTMLButtonElement
+    expect(addButton.textContent).toBe('添加')
     addButton.click()
     await new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -130,7 +156,7 @@ describe('popup', () => {
 
     const after = fake.data[CONFIG_KEY] as { whitelist: string[] }
     expect(after.whitelist).toEqual([])
-    expect(appText()).toContain('No extra domains allowed yet.')
+    expect(appText()).toContain('尚未添加其它允许的域名。')
   })
 
   it('rejects an invalid domain', async () => {
@@ -143,13 +169,65 @@ describe('popup', () => {
     addButton.click()
     await new Promise((resolve) => setTimeout(resolve, 0))
 
-    expect(appText()).toContain('Enter a valid domain')
+    expect(appText()).toContain('请输入有效域名')
   })
 
   it('falls back to defaults when storage is empty', async () => {
     installFakeChrome({ id: 1, pinned: true, url: 'https://example.com', title: 'E' })
     await renderPopup()
-    expect(appText()).toContain('Auto mode')
+    expect(appText()).toContain('自动模式')
     expect(DEFAULT_CONFIG.autoLockAllPinned).toBe(true)
+  })
+
+  it('shows the permission prompt when the notice permission is missing', async () => {
+    installFakeChrome(
+      { id: 3, pinned: true, url: 'https://example.com', title: 'E' },
+      false,
+    )
+    await renderPopup()
+
+    expect(appText()).toContain('页面内提示')
+    expect(appText()).not.toContain('已开启')
+    const enable = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent === '开启页面内提示',
+    ) as HTMLButtonElement
+    expect(enable).toBeTruthy()
+  })
+
+  it('requests the permission from the button and then shows it as enabled', async () => {
+    const fake = installFakeChrome(
+      { id: 3, pinned: true, url: 'https://example.com', title: 'E' },
+      false,
+    )
+    await renderPopup()
+
+    const enable = Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent === '开启页面内提示',
+    ) as HTMLButtonElement
+    enable.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(fake.permissionsState.granted).toBe(true)
+    expect(appText()).toContain('已开启')
+    expect(
+      Array.from(document.querySelectorAll('button')).some(
+        (b) => b.textContent === '开启页面内提示',
+      ),
+    ).toBe(false)
+  })
+
+  it('shows the permission as already enabled when granted', async () => {
+    installFakeChrome(
+      { id: 3, pinned: true, url: 'https://example.com', title: 'E' },
+      true,
+    )
+    await renderPopup()
+
+    expect(appText()).toContain('已开启')
+    expect(
+      Array.from(document.querySelectorAll('button')).some(
+        (b) => b.textContent === '开启页面内提示',
+      ),
+    ).toBe(false)
   })
 })

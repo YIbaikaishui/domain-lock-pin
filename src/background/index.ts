@@ -3,6 +3,10 @@
  * from leaving their pinned site. Off-site targets are opened in a new tab.
  */
 import {
+  chromeRestoreNoticeApis,
+  showPageNoticeAfterLoad,
+} from '../shared/notice'
+import {
   createLoopGuard,
   decideNavigation,
   shouldLockTab,
@@ -97,9 +101,13 @@ async function handleNavigate(
   lastCommitted.set(tabId, decision.restoreUrl)
 
   try {
-    // Send the destination to a fresh, unlocked tab, then restore the pinned tab.
-    await chrome.tabs.create({ url: decision.openInNewTabUrl, active: true })
+    // Start listening before the restore so a fast load cannot slip past us.
+    const notice = showPageNoticeAfterLoad(tabId, chromeRestoreNoticeApis())
+    // Open the destination in the background: the user stays on the locked tab.
+    await chrome.tabs.create({ url: decision.openInNewTabUrl, active: false })
     await chrome.tabs.update(tabId, { url: decision.restoreUrl })
+    // Best-effort, permission-gated hint, injected into the restored document.
+    await notice
   } catch (error) {
     console.warn('[domain-lock-pin] redirect failed', error)
   }
@@ -120,7 +128,9 @@ chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
     if (!guard.shouldHandle(`${details.tabId}|${details.url}`)) return
     noteBlockedTarget(details.tabId, details.url, decision.restoreUrl)
     lastCommitted.set(details.tabId, decision.restoreUrl)
+    const notice = showPageNoticeAfterLoad(details.tabId, chromeRestoreNoticeApis())
     await chrome.tabs.update(details.tabId, { url: decision.restoreUrl }).catch(() => undefined)
-    await chrome.tabs.create({ url: decision.openInNewTabUrl, active: true }).catch(() => undefined)
+    await chrome.tabs.create({ url: decision.openInNewTabUrl, active: false }).catch(() => undefined)
+    await notice
   })()
 })

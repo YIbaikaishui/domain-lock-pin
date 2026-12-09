@@ -20,7 +20,7 @@
 html,
 body {
   width: 360px;
-  height: 440px;
+  height: 480px;
   margin: 0;
   overflow: hidden;
   background: var(--bg);
@@ -59,6 +59,46 @@ header .mode {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 12px;
+}
+
+.permission-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.permission-copy {
+  min-width: 0;
+}
+
+.permission-copy strong {
+  display: block;
+  font-size: 12.5px;
+}
+
+.permission-copy span {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 1px;
+}
+
+.permission-status {
+  flex: none;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  border: 1px solid #abefc6;
+}
+
+.permission-button {
+  flex: none;
+  padding: 6px 10px;
+  white-space: nowrap;
+  font-size: 12px;
 }
 
 .status-site {
