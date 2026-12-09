@@ -4,7 +4,7 @@
  */
 import {
   chromeRestoreNoticeApis,
-  showPageNoticeAfterRestore,
+  showPageNoticeAfterLoad,
 } from '../shared/notice'
 import {
   createLoopGuard,
@@ -101,12 +101,8 @@ async function handleNavigate(
   lastCommitted.set(tabId, decision.restoreUrl)
 
   try {
-    // Start listening before the restore so a fast commit cannot slip past us.
-    const notice = showPageNoticeAfterRestore(
-      tabId,
-      decision.restoreUrl,
-      chromeRestoreNoticeApis(),
-    )
+    // Start listening before the restore so a fast load cannot slip past us.
+    const notice = showPageNoticeAfterLoad(tabId, chromeRestoreNoticeApis())
     // Open the destination in the background: the user stays on the locked tab.
     await chrome.tabs.create({ url: decision.openInNewTabUrl, active: false })
     await chrome.tabs.update(tabId, { url: decision.restoreUrl })
@@ -132,11 +128,7 @@ chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
     if (!guard.shouldHandle(`${details.tabId}|${details.url}`)) return
     noteBlockedTarget(details.tabId, details.url, decision.restoreUrl)
     lastCommitted.set(details.tabId, decision.restoreUrl)
-    const notice = showPageNoticeAfterRestore(
-      details.tabId,
-      decision.restoreUrl,
-      chromeRestoreNoticeApis(),
-    )
+    const notice = showPageNoticeAfterLoad(details.tabId, chromeRestoreNoticeApis())
     await chrome.tabs.update(details.tabId, { url: decision.restoreUrl }).catch(() => undefined)
     await chrome.tabs.create({ url: decision.openInNewTabUrl, active: false }).catch(() => undefined)
     await notice

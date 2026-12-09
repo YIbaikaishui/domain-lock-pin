@@ -6,22 +6,23 @@ import {
   NOTICE_FADE_MS,
   NOTICE_TEXT,
   NOTICE_VISIBLE_MS,
-  RESTORE_COMMIT_TIMEOUT_MS,
+  RESTORE_COMPLETE_TIMEOUT_MS,
   buildNoticeInjection,
   chromePermissions,
   chromeRestoreNoticeApis,
   chromeScripting,
-  chromeWebNavigation,
+  chromeTabs,
   hasPageNoticePermission,
   renderNotice,
   requestPageNoticePermission,
-  sameDocumentUrl,
   showPageNotice,
-  showPageNoticeAfterRestore,
-  waitForRestoreCommit,
-  type NavigationCommitDetails,
-  type NavigationCommitEvent,
+  showPageNoticeAfterLoad,
+  waitForTabComplete,
   type NoticePermissions,
+  type NoticeScripting,
+  type TabUpdatedChangeInfo,
+  type TabUpdatedEvent,
+  type TabUpdatedListener,
 } from '../src/shared/notice'
 
 function fakePermissions(granted: boolean): NoticePermissions {
@@ -45,26 +46,34 @@ function noticeElement(): HTMLElement | null {
   return document.getElementById(NOTICE_ELEMENT_ID)
 }
 
-function fakeNavigation(): {
-  listeners: Array<(details: NavigationCommitDetails) => void>
-  onCommitted: NavigationCommitEvent
-  emit(details: NavigationCommitDetails): void
+function fakeTabs(): {
+  listeners: TabUpdatedListener[]
+  onUpdated: TabUpdatedEvent
+  emit(
+    tabId: number,
+    changeInfo: TabUpdatedChangeInfo,
+    tab?: { url?: string },
+  ): void
 } {
-  const listeners: Array<(details: NavigationCommitDetails) => void> = []
-  const onCommitted: NavigationCommitEvent = {
-    addListener: vi.fn((listener: (details: NavigationCommitDetails) => void) => {
+  const listeners: TabUpdatedListener[] = []
+  const onUpdated: TabUpdatedEvent = {
+    addListener: vi.fn((listener: TabUpdatedListener) => {
       listeners.push(listener)
     }),
-    removeListener: vi.fn((listener: (details: NavigationCommitDetails) => void) => {
+    removeListener: vi.fn((listener: TabUpdatedListener) => {
       const index = listeners.indexOf(listener)
       if (index >= 0) listeners.splice(index, 1)
     }),
   }
   return {
     listeners,
-    onCommitted,
-    emit(details: NavigationCommitDetails): void {
-      for (const listener of [...listeners]) listener(details)
+    onUpdated,
+    emit(
+      tabId: number,
+      changeInfo: TabUpdatedChangeInfo,
+      tab: { url?: string } = {},
+    ): void {
+      for (const listener of [...listeners]) listener(tabId, changeInfo, tab)
     },
   }
 }
@@ -232,144 +241,160 @@ describe('showPageNotice permission branches', () => {
   })
 })
 
-describe('sameDocumentUrl', () => {
-  it('normalises trailing slashes and ignores fragments', () => {
-    expect(sameDocumentUrl('https://example.com', 'https://example.com/')).toBe(true)
-    expect(
-      sameDocumentUrl('https://example.com/a#one', 'https://example.com/a#two'),
-    ).toBe(true)
+
+describe('renderNotice while loading', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
   })
 
-  it('distinguishes different paths, hosts and protocols', () => {
-    expect(sameDocumentUrl('https://example.com/a', 'https://example.com/b')).toBe(
-      false,
-    )
-    expect(sameDocumentUrl('https://example.com', 'https://evil.test')).toBe(false)
-    expect(sameDocumentUrl('http://example.com', 'https://example.com')).toBe(false)
+  afterEach(() => {
+    vi.useRealTimers()
+    Reflect.deleteProperty(document, 'readyState')
   })
 
-  it('returns false for missing input and compares raw strings when unparsable', () => {
-    expect(sameDocumentUrl(undefined, 'https://example.com')).toBe(false)
-    expect(sameDocumentUrl('https://example.com', undefined)).toBe(false)
-    expect(sameDocumentUrl('not a url', 'not a url')).toBe(true)
+  it('waits for DOMContentLoaded before inserting, then fades as usual', () => {
+    vi.useFakeTimers()
+    Object.defineProperty(document, 'readyState', {
+      configurable: true,
+      value: 'loading',
+    })
+
+    renderNotice(NOTICE_TEXT, NOTICE_VISIBLE_MS, NOTICE_FADE_MS)
+    expect(noticeElement()).toBeNull()
+
+    document.dispatchEvent(new Event('DOMContentLoaded'))
+    const node = noticeElement()
+    expect(node).not.toBeNull()
+    expect(node?.textContent).toBe(NOTICE_TEXT)
+
+    vi.advanceTimersByTime(NOTICE_VISIBLE_MS + NOTICE_FADE_MS)
+    expect(noticeElement()).toBeNull()
+  })
+
+  it('inserts immediately when the document is already parsed', () => {
+    renderNotice(NOTICE_TEXT, NOTICE_VISIBLE_MS, NOTICE_FADE_MS)
+    expect(noticeElement()).not.toBeNull()
   })
 })
 
-describe('waitForRestoreCommit', () => {
-  it('resolves when the restored URL commits in the main frame', async () => {
-    const navigation = fakeNavigation()
-    const promise = waitForRestoreCommit(4, 'https://example.com/home', {
-      onCommitted: navigation.onCommitted,
-    })
+describe('waitForTabComplete', () => {
+  it('resolves when the watched tab reports status complete', async () => {
+    const tabs = fakeTabs()
+    const promise = waitForTabComplete(4, { onUpdated: tabs.onUpdated })
 
-    expect(navigation.listeners).toHaveLength(1)
-    navigation.emit({ tabId: 4, frameId: 0, url: 'https://example.com/home' })
+    expect(tabs.listeners).toHaveLength(1)
+    tabs.emit(4, { status: 'complete' })
 
     await expect(promise).resolves.toBe(true)
-    expect(navigation.onCommitted.removeListener).toHaveBeenCalledTimes(1)
-    expect(navigation.listeners).toHaveLength(0)
+    expect(tabs.onUpdated.removeListener).toHaveBeenCalledTimes(1)
+    expect(tabs.listeners).toHaveLength(0)
   })
 
-  it('ignores other tabs, sub-frames and unrelated URLs', async () => {
-    const navigation = fakeNavigation()
-    const promise = waitForRestoreCommit(4, 'https://example.com/home', {
-      onCommitted: navigation.onCommitted,
-    })
+  it('ignores other tabs, loading events, and URL differences', async () => {
+    const tabs = fakeTabs()
+    const promise = waitForTabComplete(4, { onUpdated: tabs.onUpdated })
 
-    navigation.emit({ tabId: 5, frameId: 0, url: 'https://example.com/home' })
-    navigation.emit({ tabId: 4, frameId: 2, url: 'https://example.com/home' })
-    navigation.emit({ tabId: 4, frameId: 0, url: 'https://evil.test/x' })
+    tabs.emit(5, { status: 'complete' })
+    tabs.emit(4, { status: 'loading' })
+    tabs.emit(4, {})
     await Promise.resolve()
+    expect(tabs.onUpdated.removeListener).not.toHaveBeenCalled()
 
-    expect(navigation.onCommitted.removeListener).not.toHaveBeenCalled()
-    expect(navigation.listeners).toHaveLength(1)
-
-    navigation.emit({ tabId: 4, frameId: 0, url: 'https://example.com/home' })
+    // Regression: restored pages may canonicalise their URL (e.g. a search
+    // query rewritten by cn.bing.com); completion must not depend on the URL.
+    tabs.emit(
+      4,
+      { status: 'complete', url: 'https://cn.bing.com/search?q=%E6%99%BA%E9%A9%BE' },
+      { url: 'https://cn.bing.com/search?q=%E6%99%BA%E9%A9%BE' },
+    )
     await expect(promise).resolves.toBe(true)
   })
 
-  it('treats a normalised restore URL as a match', async () => {
-    const navigation = fakeNavigation()
-    const promise = waitForRestoreCommit(4, 'https://example.com/', {
-      onCommitted: navigation.onCommitted,
-    })
+  it('leaves the background bookkeeping listener untouched', async () => {
+    const tabs = fakeTabs()
+    const existing = vi.fn()
+    tabs.onUpdated.addListener(existing)
 
-    navigation.emit({ tabId: 4, frameId: 0, url: 'https://example.com' })
+    const promise = waitForTabComplete(4, { onUpdated: tabs.onUpdated })
+    expect(tabs.listeners).toHaveLength(2)
+
+    tabs.emit(4, { status: 'complete' })
     await expect(promise).resolves.toBe(true)
+
+    expect(existing).toHaveBeenCalledTimes(1)
+    expect(tabs.listeners).toEqual([existing])
   })
 
   it('gives up after the timeout and cleans up the listener', async () => {
     vi.useFakeTimers()
-    const navigation = fakeNavigation()
-    const promise = waitForRestoreCommit(
-      4,
-      'https://example.com/home',
-      { onCommitted: navigation.onCommitted },
-      500,
-    )
+    const tabs = fakeTabs()
+    const promise = waitForTabComplete(4, { onUpdated: tabs.onUpdated }, 500)
 
     vi.advanceTimersByTime(500)
     await expect(promise).resolves.toBe(false)
-    expect(navigation.onCommitted.removeListener).toHaveBeenCalledTimes(1)
-    expect(navigation.listeners).toHaveLength(0)
+    expect(tabs.onUpdated.removeListener).toHaveBeenCalledTimes(1)
+    expect(tabs.listeners).toHaveLength(0)
   })
 
-  it('settles only once even if more commits arrive', async () => {
-    const navigation = fakeNavigation()
-    const promise = waitForRestoreCommit(4, 'https://example.com/home', {
-      onCommitted: navigation.onCommitted,
-    })
+  it('settles only once even if complete fires again', async () => {
+    const tabs = fakeTabs()
+    const promise = waitForTabComplete(4, { onUpdated: tabs.onUpdated })
 
-    navigation.emit({ tabId: 4, frameId: 0, url: 'https://example.com/home' })
-    navigation.emit({ tabId: 4, frameId: 0, url: 'https://example.com/home' })
+    tabs.emit(4, { status: 'complete' })
+    tabs.emit(4, { status: 'complete' })
     await expect(promise).resolves.toBe(true)
-    expect(navigation.onCommitted.removeListener).toHaveBeenCalledTimes(1)
+    expect(tabs.onUpdated.removeListener).toHaveBeenCalledTimes(1)
   })
 
-  it('returns false without webNavigation access', async () => {
-    await expect(
-      waitForRestoreCommit(4, 'https://example.com/home', null),
-    ).resolves.toBe(false)
+  it('returns false without a tabs API', async () => {
+    await expect(waitForTabComplete(4, null)).resolves.toBe(false)
   })
 
   it('uses a 10 second timeout by default', () => {
-    expect(RESTORE_COMMIT_TIMEOUT_MS).toBe(10_000)
+    expect(RESTORE_COMPLETE_TIMEOUT_MS).toBe(10_000)
   })
 })
 
-describe('showPageNoticeAfterRestore', () => {
+describe('showPageNoticeAfterLoad', () => {
   afterEach(() => {
     vi.useRealTimers()
   })
 
-  it('waits for the commit listener to be registered before navigating', () => {
-    const navigation = fakeNavigation()
-    const executeScript = vi.fn(async () => [])
-    const promise = showPageNoticeAfterRestore(5, 'https://example.com/home', {
-      permissions: fakePermissions(true),
-      scripting: { executeScript },
-      navigation: { onCommitted: navigation.onCommitted },
-    })
+  function loadApis(
+    granted: boolean,
+    executeScript: NoticeScripting['executeScript'] = vi.fn(async () => []),
+    tabs = fakeTabs(),
+  ) {
+    return {
+      tabs,
+      executeScript,
+      apis: {
+        permissions: fakePermissions(granted),
+        scripting: { executeScript },
+        tabs: { onUpdated: tabs.onUpdated },
+      },
+    }
+  }
 
-    // Registered synchronously so a fast restore cannot commit before us.
-    expect(navigation.listeners).toHaveLength(1)
+  it('registers the listener synchronously, before any navigation', async () => {
+    const { apis, tabs, executeScript } = loadApis(true)
+    const promise = showPageNoticeAfterLoad(5, apis)
+
+    expect(tabs.listeners).toHaveLength(1)
     expect(executeScript).not.toHaveBeenCalled()
-    void promise
+
+    tabs.emit(5, { status: 'complete' })
+    await expect(promise).resolves.toBe(true)
   })
 
-  it('injects only after the restored document commits', async () => {
-    const navigation = fakeNavigation()
-    const executeScript = vi.fn(async () => [])
-    const promise = showPageNoticeAfterRestore(5, 'https://example.com/home', {
-      permissions: fakePermissions(true),
-      scripting: { executeScript },
-      navigation: { onCommitted: navigation.onCommitted },
-    })
+  it('injects only after the restored tab finishes loading', async () => {
+    const { apis, tabs, executeScript } = loadApis(true)
+    const promise = showPageNoticeAfterLoad(5, apis)
 
     await Promise.resolve()
     expect(executeScript).not.toHaveBeenCalled()
 
-    navigation.emit({ tabId: 5, frameId: 0, url: 'https://example.com/home' })
+    tabs.emit(5, { status: 'complete' })
 
     await expect(promise).resolves.toBe(true)
     expect(executeScript).toHaveBeenCalledTimes(1)
@@ -377,95 +402,75 @@ describe('showPageNoticeAfterRestore', () => {
   })
 
   it('stays silent when the permission is missing', async () => {
-    const navigation = fakeNavigation()
-    const executeScript = vi.fn(async () => [])
-    const promise = showPageNoticeAfterRestore(5, 'https://example.com/home', {
-      permissions: fakePermissions(false),
-      scripting: { executeScript },
-      navigation: { onCommitted: navigation.onCommitted },
-    })
+    const { apis, tabs, executeScript } = loadApis(false)
+    const promise = showPageNoticeAfterLoad(5, apis)
 
-    navigation.emit({ tabId: 5, frameId: 0, url: 'https://example.com/home' })
+    tabs.emit(5, { status: 'complete' })
 
     await expect(promise).resolves.toBe(false)
     expect(executeScript).not.toHaveBeenCalled()
   })
 
-  it('does not inject when the restore never commits', async () => {
+  it('does not inject when the tab never finishes loading', async () => {
     vi.useFakeTimers()
-    const navigation = fakeNavigation()
-    const executeScript = vi.fn(async () => [])
-    const promise = showPageNoticeAfterRestore(
-      5,
-      'https://example.com/home',
-      {
-        permissions: fakePermissions(true),
-        scripting: { executeScript },
-        navigation: { onCommitted: navigation.onCommitted },
-      },
-      500,
-    )
+    const { apis, tabs, executeScript } = loadApis(true)
+    const promise = showPageNoticeAfterLoad(5, apis, 500)
 
     vi.advanceTimersByTime(500)
     await expect(promise).resolves.toBe(false)
     expect(executeScript).not.toHaveBeenCalled()
+    expect(tabs.listeners).toHaveLength(0)
   })
 
   it('swallows injection failures', async () => {
-    const navigation = fakeNavigation()
     const executeScript = vi.fn(async () => {
       throw new Error('Cannot access contents of the page')
     })
-    const promise = showPageNoticeAfterRestore(5, 'https://example.com/home', {
-      permissions: fakePermissions(true),
-      scripting: { executeScript },
-      navigation: { onCommitted: navigation.onCommitted },
-    })
+    const { apis, tabs } = loadApis(true, executeScript)
+    const promise = showPageNoticeAfterLoad(5, apis)
 
-    navigation.emit({ tabId: 5, frameId: 0, url: 'https://example.com/home' })
+    tabs.emit(5, { status: 'complete' })
     await expect(promise).resolves.toBe(false)
   })
 
   it('short-circuits when scripting is unavailable', async () => {
-    const navigation = fakeNavigation()
+    const tabs = fakeTabs()
     await expect(
-      showPageNoticeAfterRestore(5, 'https://example.com/home', {
+      showPageNoticeAfterLoad(5, {
         permissions: fakePermissions(true),
         scripting: null,
-        navigation: { onCommitted: navigation.onCommitted },
+        tabs: { onUpdated: tabs.onUpdated },
       }),
     ).resolves.toBe(false)
-    expect(navigation.listeners).toHaveLength(0)
+    expect(tabs.listeners).toHaveLength(0)
   })
 
-  it('returns false without webNavigation access', async () => {
+  it('returns false without a tabs API', async () => {
     const executeScript = vi.fn(async () => [])
     await expect(
-      showPageNoticeAfterRestore(5, 'https://example.com/home', {
+      showPageNoticeAfterLoad(5, {
         permissions: fakePermissions(true),
         scripting: { executeScript },
-        navigation: null,
+        tabs: null,
       }),
     ).resolves.toBe(false)
     expect(executeScript).not.toHaveBeenCalled()
   })
 })
 
-describe('chrome webNavigation accessors', () => {
-  it('reads onCommitted and composes the restore APIs', () => {
-    const navigation = fakeNavigation()
+describe('chrome tabs accessors', () => {
+  it('reads onUpdated and composes the restore APIs', () => {
+    const tabs = fakeTabs()
     const permissions = fakePermissions(true)
     const executeScript = vi.fn(async () => [])
     ;(globalThis as Record<string, unknown>).chrome = {
       permissions,
       scripting: { executeScript },
-      webNavigation: { onCommitted: navigation.onCommitted },
+      tabs: { onUpdated: tabs.onUpdated },
     }
 
-    expect(chromeWebNavigation()?.onCommitted).toBe(navigation.onCommitted)
-    expect(chromeRestoreNoticeApis().navigation?.onCommitted).toBe(
-      navigation.onCommitted,
-    )
+    expect(chromeTabs()?.onUpdated).toBe(tabs.onUpdated)
+    expect(chromeRestoreNoticeApis().tabs?.onUpdated).toBe(tabs.onUpdated)
     delete (globalThis as Record<string, unknown>).chrome
   })
 })
