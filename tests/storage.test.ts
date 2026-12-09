@@ -1,17 +1,24 @@
 import { describe, expect, it } from 'vitest'
 import {
   CONFIG_KEY,
+  ONBOARDING_KEY,
+  addDomainRule,
   addWhitelistEntry,
   createMemoryArea,
   loadConfig,
+  loadOnboardingCompleted,
   lockDomain,
   lockTabId,
   normalizeConfig,
+  removeDomainRule,
   removeWhitelistEntry,
   saveConfig,
+  saveOnboardingCompleted,
+  setDefaultPolicy,
   unlockDomain,
   unlockTabId,
   updateConfig,
+  updateDomainRule,
 } from '../src/shared/storage'
 import { DEFAULT_CONFIG } from '../src/shared/rules'
 
@@ -48,6 +55,8 @@ describe('config storage', () => {
       manualLockedDomains: ['ok.com'],
       manualLockedTabIds: [2],
       whitelist: [],
+      defaultPolicy: 'block',
+      domainRules: [],
     })
   })
 
@@ -89,5 +98,80 @@ describe('config mutations', () => {
     const locked = lockDomain(base, 'example.com')
     expect(locked.manualLockedDomains).toEqual(['example.com'])
     expect(unlockDomain(locked, 'example.com').manualLockedDomains).toEqual([])
+  })
+})
+
+describe('default policy and domain rules', () => {
+  const base = { ...DEFAULT_CONFIG }
+
+  it('defaults new fields for legacy configs and coerces bad values', () => {
+    const normalized = normalizeConfig({
+      autoLockAllPinned: false,
+      defaultPolicy: 'sometimes',
+      domainRules: [
+        { domain: '  Example.COM ', action: 'allow' },
+        { domain: 'example.com', action: 'block' },
+        { domain: '', action: 'block' },
+        { domain: 42 },
+        'not an object',
+        { domain: '*.docs.test' },
+      ],
+    })
+    expect(normalized.defaultPolicy).toBe('block')
+    expect(normalized.domainRules).toEqual([
+      { domain: 'example.com', action: 'allow' },
+      { domain: '*.docs.test', action: 'block' },
+    ])
+  })
+
+  it('sets the default policy', () => {
+    expect(setDefaultPolicy(base, 'allow').defaultPolicy).toBe('allow')
+  })
+
+  it('adds rules, updates an existing action in place, and ignores empties', () => {
+    const added = addDomainRule(base, 'Example.com', 'block')
+    expect(added.domainRules).toEqual([{ domain: 'example.com', action: 'block' }])
+
+    const updated = addDomainRule(added, 'example.com', 'allow')
+    expect(updated.domainRules).toEqual([{ domain: 'example.com', action: 'allow' }])
+    expect(addDomainRule(updated, 'example.com', 'allow')).toBe(updated)
+
+    expect(addDomainRule(base, '   ', 'block').domainRules).toEqual([])
+  })
+
+  it('renames and re-actions a rule, de-duplicating the list', () => {
+    const config = {
+      ...base,
+      domainRules: [
+        { domain: 'a.test', action: 'block' as const },
+        { domain: 'b.test', action: 'allow' as const },
+      ],
+    }
+    const renamed = updateDomainRule(config, 'a.test', { domain: 'b.test' })
+    expect(renamed.domainRules).toEqual([{ domain: 'b.test', action: 'block' }])
+
+    const reActionResult = updateDomainRule(config, 'a.test', { action: 'allow' })
+    expect(reActionResult.domainRules).toEqual([
+      { domain: 'a.test', action: 'allow' },
+      { domain: 'b.test', action: 'allow' },
+    ])
+
+    expect(updateDomainRule(config, 'missing.test', { action: 'allow' })).toBe(config)
+    expect(updateDomainRule(config, 'a.test', { domain: '' })).toBe(config)
+  })
+
+  it('removes a rule by domain, case-insensitively', () => {
+    const config = addDomainRule(base, 'example.com', 'block')
+    expect(removeDomainRule(config, 'EXAMPLE.com').domainRules).toEqual([])
+  })
+})
+
+describe('onboarding marker', () => {
+  it('is false until the guide is completed', async () => {
+    const area = createMemoryArea()
+    expect(await loadOnboardingCompleted(area)).toBe(false)
+    await saveOnboardingCompleted(area)
+    expect(await loadOnboardingCompleted(area)).toBe(true)
+    expect(await area.get(ONBOARDING_KEY)).toHaveProperty(ONBOARDING_KEY, true)
   })
 })

@@ -13,6 +13,7 @@ export default defineConfig({
       input: {
         background: `${root}src/background/index.ts`,
         popup: `${root}popup.html`,
+        options: `${root}options.html`,
       },
       output: {
         entryFileNames: (chunk) =>

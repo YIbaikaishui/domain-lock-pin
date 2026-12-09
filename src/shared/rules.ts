@@ -4,6 +4,16 @@
  * Nothing in this file touches `chrome.*` so every rule is testable in Vitest.
  */
 
+/** What to do with an off-site link opened from a locked page. */
+export type LinkPolicy = 'block' | 'allow'
+
+/** A per-source-domain override of the default link policy. */
+export interface DomainRule {
+  /** Source domain the rule applies to; accepts example.com or *.example.com. */
+  domain: string
+  action: LinkPolicy
+}
+
 export interface LockConfig {
   /** When true, every pinned tab is locked to its current site. */
   autoLockAllPinned: boolean
@@ -15,6 +25,10 @@ export interface LockConfig {
   manualLockedTabIds: number[]
   /** Extra domains always allowed (SSO / OAuth hops such as accounts.google.com). */
   whitelist: string[]
+  /** Policy for off-site links when no domain rule matches the locked page. */
+  defaultPolicy: LinkPolicy
+  /** Per-source-domain rules, higher priority than `defaultPolicy`. */
+  domainRules: DomainRule[]
 }
 
 export const DEFAULT_CONFIG: LockConfig = {
@@ -23,6 +37,9 @@ export const DEFAULT_CONFIG: LockConfig = {
   manualLockedDomains: [],
   manualLockedTabIds: [],
   whitelist: [],
+  // Preserve the original behaviour: locked pages bounce off-site links.
+  defaultPolicy: 'block',
+  domainRules: [],
 }
 
 export interface UrlParts {
@@ -82,6 +99,21 @@ function stripWildcard(rule: string): { base: string; wildcard: boolean } {
 }
 
 /**
+ * Loose validation for a domain rule typed by the user. Accepts what
+ * `normalizeDomainRule` accepts (bare host, wildcard, pasted URL) and rejects
+ * obvious typos such as spaces or a lone word without a dot.
+ */
+export function isValidDomainRule(raw: string): boolean {
+  const value = normalizeDomainRule(raw)
+  if (!value) return false
+  const base = value.startsWith('*.') ? value.slice(2) : value
+  if (base === 'localhost') return true
+  return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(
+    base,
+  )
+}
+
+/**
  * True when `host` matches a user rule.
  * - `example.com` matches the apex, and subdomains when allowSubdomains is on.
  * - `*.example.com` matches subdomains only (never the apex).
@@ -103,6 +135,49 @@ export function domainMatches(
 
 export function isSubdomainOf(host: string, base: string): boolean {
   return host !== base && host.endsWith(`.${base}`)
+}
+
+/** Wildcard base, used to rank how specific a rule is. */
+function ruleBase(rule: string): string {
+  return normalizeDomainRule(rule).replace(/^\*\./, '')
+}
+
+export interface PolicyResolution {
+  policy: LinkPolicy
+  /**
+   * The rule domain that decided the policy, or null when the default policy
+   * applied. Domain rules only override the default; they never add a
+   * same-site allowance (that stays in `isSameOriginOrAllowed`).
+   */
+  matchedRule: string | null
+}
+
+/**
+ * Resolves the link policy for a locked page based on its source host.
+ *
+ * Domain rules win over `defaultPolicy`. When several rules match the same
+ * source host the most specific one wins (longest host), and on a tie the
+ * earliest rule in the list wins — matching the order shown in the options
+ * page. `allowSubdomains` applies, so `example.com` covers `docs.example.com`.
+ */
+export function resolveDomainPolicy(
+  sourceHost: string | undefined | null,
+  config: LockConfig,
+): PolicyResolution {
+  const host = normalizeDomainRule(sourceHost ?? '')
+  if (host) {
+    let best: { rule: DomainRule; base: string } | null = null
+    for (const rule of config.domainRules) {
+      const normalizedRule = normalizeDomainRule(rule.domain)
+      const base = ruleBase(normalizedRule)
+      if (!base) continue
+      if (!domainMatches(host, normalizedRule, config.allowSubdomains)) continue
+      // Longest base wins; equal-length keeps the earlier rule.
+      if (!best || base.length > best.base.length) best = { rule, base }
+    }
+    if (best) return { policy: best.rule.action, matchedRule: best.rule.domain }
+  }
+  return { policy: config.defaultPolicy, matchedRule: null }
 }
 
 /**
@@ -164,8 +239,13 @@ export type NavigationDecision =
   | { action: 'block'; restoreUrl: string; openInNewTabUrl: string }
 
 /**
- * Core redirect plan: when the target leaves the allowed domain, pin the tab
- * back to its original URL and send the target to a fresh tab instead.
+ * Core redirect plan for a locked page.
+ *
+ * Same-site, subdomain and whitelisted targets are always allowed (they are not
+ * "off-site"). For a genuinely off-site target the configurable policy decides:
+ * the source-domain rule wins over the default. `block` pins the tab back to its
+ * original URL and sends the target to a fresh tab; `allow` lets the navigation
+ * through untouched.
  */
 export function decideNavigation(
   pinnedUrl: string | undefined,
@@ -175,6 +255,10 @@ export function decideNavigation(
   if (!pinnedUrl || !targetUrl) return { action: 'allow' }
   if (pinnedUrl === targetUrl) return { action: 'allow' }
   if (isSameOriginOrAllowed(pinnedUrl, targetUrl, config)) {
+    return { action: 'allow' }
+  }
+  const sourceHost = parseUrl(pinnedUrl)?.hostname
+  if (resolveDomainPolicy(sourceHost, config).policy === 'allow') {
     return { action: 'allow' }
   }
   return {

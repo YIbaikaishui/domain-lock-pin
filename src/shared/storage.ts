@@ -5,11 +5,16 @@
 import {
   DEFAULT_CONFIG,
   addUnique,
+  normalizeDomainRule,
   removeValue,
+  type DomainRule,
+  type LinkPolicy,
   type LockConfig,
 } from './rules'
 
 export const CONFIG_KEY = 'domainLockPin.config'
+/** Set once the first-run guide on the options page has been completed or skipped. */
+export const ONBOARDING_KEY = 'domainLockPin.onboardingCompleted'
 
 export interface StorageArea {
   get(keys: string | string[] | null): Promise<Record<string, unknown>>
@@ -45,6 +50,25 @@ function numberArray(value: unknown): number[] {
   return value.filter((item): item is number => typeof item === 'number')
 }
 
+function linkPolicy(value: unknown, fallback: LinkPolicy): LinkPolicy {
+  return value === 'allow' || value === 'block' ? value : fallback
+}
+
+function domainRuleArray(value: unknown): DomainRule[] {
+  if (!Array.isArray(value)) return []
+  const out: DomainRule[] = []
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null) continue
+    const raw = item as Record<string, unknown>
+    if (typeof raw.domain !== 'string') continue
+    const domain = normalizeDomainRule(raw.domain)
+    if (!domain) continue
+    if (out.some((rule) => rule.domain === domain)) continue
+    out.push({ domain, action: raw.action === 'allow' ? 'allow' : 'block' })
+  }
+  return out
+}
+
 /** Coerces anything read from storage into a complete, valid config. */
 export function normalizeConfig(value: unknown): LockConfig {
   if (typeof value !== 'object' || value === null) return { ...DEFAULT_CONFIG }
@@ -61,6 +85,8 @@ export function normalizeConfig(value: unknown): LockConfig {
     manualLockedDomains: stringArray(raw.manualLockedDomains),
     manualLockedTabIds: numberArray(raw.manualLockedTabIds),
     whitelist: stringArray(raw.whitelist),
+    defaultPolicy: linkPolicy(raw.defaultPolicy, DEFAULT_CONFIG.defaultPolicy),
+    domainRules: domainRuleArray(raw.domainRules),
   }
 }
 
@@ -121,6 +147,86 @@ export function unlockDomain(config: LockConfig, domain: string): LockConfig {
     ...config,
     manualLockedDomains: removeValue(config.manualLockedDomains, domain),
   }
+}
+
+export function setDefaultPolicy(
+  config: LockConfig,
+  policy: LinkPolicy,
+): LockConfig {
+  return { ...config, defaultPolicy: policy }
+}
+
+/**
+ * Adds a domain rule, or updates the action in place when the same domain is
+ * already present (so adding an existing host never creates a duplicate).
+ */
+export function addDomainRule(
+  config: LockConfig,
+  domain: string,
+  action: LinkPolicy,
+): LockConfig {
+  const normalized = normalizeDomainRule(domain)
+  if (!normalized) return config
+  const existing = config.domainRules.find((rule) => rule.domain === normalized)
+  if (existing) {
+    if (existing.action === action) return config
+    return updateDomainRule(config, existing.domain, { action })
+  }
+  return { ...config, domainRules: [...config.domainRules, { domain: normalized, action }] }
+}
+
+/**
+ * Edits an existing rule by its current domain. Returns the config unchanged
+ * when no rule matches. A renamed domain keeps its position in the list; if the
+ * new domain already exists, that duplicate is dropped so the list stays unique.
+ */
+export function updateDomainRule(
+  config: LockConfig,
+  currentDomain: string,
+  patch: { domain?: string; action?: LinkPolicy },
+): LockConfig {
+  const current = normalizeDomainRule(currentDomain)
+  const index = config.domainRules.findIndex((rule) => rule.domain === current)
+  if (index < 0) return config
+
+  const nextDomain =
+    patch.domain === undefined ? current : normalizeDomainRule(patch.domain)
+  if (!nextDomain) return config
+  const nextAction = patch.action ?? config.domainRules[index]!.action
+
+  // Replace the edited row in place, then drop any other row that now shares
+  // its domain, so the list never holds duplicate rules.
+  const rebuilt = config.domainRules.map((rule, i) =>
+    i === index ? { domain: nextDomain, action: nextAction } : rule,
+  )
+  const deduped = rebuilt.filter(
+    (rule, i) => i === index || rule.domain !== nextDomain,
+  )
+  return { ...config, domainRules: deduped }
+}
+
+export function removeDomainRule(
+  config: LockConfig,
+  domain: string,
+): LockConfig {
+  const normalized = normalizeDomainRule(domain)
+  return {
+    ...config,
+    domainRules: config.domainRules.filter((rule) => rule.domain !== normalized),
+  }
+}
+
+/** First-run guide marker: absent/false means the guide still needs showing. */
+export async function loadOnboardingCompleted(area: StorageArea): Promise<boolean> {
+  const stored = await area.get(ONBOARDING_KEY)
+  return stored[ONBOARDING_KEY] === true
+}
+
+export async function saveOnboardingCompleted(
+  area: StorageArea,
+  completed = true,
+): Promise<void> {
+  await area.set({ [ONBOARDING_KEY]: completed })
 }
 
 /** The real Chrome storage area, guarded so tests can import this module. */

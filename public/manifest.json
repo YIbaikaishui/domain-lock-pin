@@ -1,16 +1,32 @@
 {
   "manifest_version": 3,
-  "name": "Domain Lock Pin",
+  "name": "标签防跳出锁 Domain Lock Pin",
   "version": "0.1.0",
-  "description": "Keep pinned tabs on their home domain. Off-domain navigation opens in a new tab instead.",
+  "description": "把置顶标签钉在它的主域名上：误点的站外链接自动弹回原页，并在新标签打开，不打断你的浏览。",
   "permissions": ["tabs", "webNavigation", "storage", "scripting"],
   "optional_host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js",
     "type": "module"
   },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "action": {
-    "default_title": "Domain Lock Pin",
-    "default_popup": "popup.html"
+    "default_title": "标签防跳出锁",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
   }
 }
