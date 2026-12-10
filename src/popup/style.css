@@ -225,8 +225,17 @@ button:disabled {
   padding: 10px 12px;
 }
 
+.permission-card.guide {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+  border-color: #f3d489;
+  background: linear-gradient(160deg, #ffffff, #fffaef);
+}
+
 .permission-copy {
   min-width: 0;
+  flex: 1;
 }
 
 .permission-copy strong {
@@ -240,6 +249,17 @@ button:disabled {
   font-size: 11px;
 }
 
+.permission-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.permission-card.guide .permission-actions {
+  justify-content: flex-end;
+}
+
 .permission-status {
   flex: none;
   font-size: 11px;
@@ -250,11 +270,29 @@ button:disabled {
   border: 1px solid #a7f3d0;
 }
 
+.permission-status.pending {
+  background: #fef3c7;
+  color: #b45309;
+  border-color: #fcd34d;
+}
+
 .permission-button {
   flex: none;
   padding: 6px 10px;
   white-space: nowrap;
   font-size: 12px;
+}
+
+.permission-dismiss {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.permission-dismiss:hover {
+  color: var(--text);
 }
 
 .error {

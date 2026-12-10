@@ -6,6 +6,8 @@ import {
   NOTICE_FADE_MS,
   NOTICE_TEXT,
   NOTICE_VISIBLE_MS,
+  PERMISSION_RECHECK_ATTEMPTS,
+  PERMISSION_RECHECK_DELAY_MS,
   RESTORE_COMPLETE_TIMEOUT_MS,
   buildNoticeInjection,
   chromePermissions,
@@ -15,8 +17,10 @@ import {
   hasPageNoticePermission,
   renderNotice,
   requestPageNoticePermission,
+  requestPageNoticePermissionFromChrome,
   showPageNotice,
   showPageNoticeAfterLoad,
+  verifyPageNoticePermission,
   waitForTabComplete,
   type NoticePermissions,
   type NoticeScripting,
@@ -191,6 +195,99 @@ describe('permission helpers', () => {
     expect(chromePermissions()).toBe(permissions)
     expect(chromeScripting()?.executeScript).toBe(executeScript)
     delete (globalThis as Record<string, unknown>).chrome
+  })
+})
+
+describe('requesting through the live chrome namespace', () => {
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, 'chrome')
+  })
+
+  it('calls chrome.permissions.request with the <all_urls> origin', async () => {
+    const request = vi.fn(async () => true)
+    ;(globalThis as Record<string, unknown>).chrome = {
+      permissions: { contains: vi.fn(async () => false), request },
+    }
+    await expect(requestPageNoticePermissionFromChrome()).resolves.toBe(true)
+    expect(request).toHaveBeenCalledWith({ origins: [ALL_URLS_ORIGIN] })
+  })
+
+  it('returns false when the request is denied', async () => {
+    ;(globalThis as Record<string, unknown>).chrome = {
+      permissions: { contains: vi.fn(async () => false), request: async () => false },
+    }
+    await expect(requestPageNoticePermissionFromChrome()).resolves.toBe(false)
+  })
+
+  it('returns false when the permissions API or chrome global is missing', async () => {
+    await expect(requestPageNoticePermissionFromChrome()).resolves.toBe(false)
+    ;(globalThis as Record<string, unknown>).chrome = {}
+    await expect(requestPageNoticePermissionFromChrome()).resolves.toBe(false)
+  })
+
+  it('swallows a request that throws (for example, no user gesture)', async () => {
+    ;(globalThis as Record<string, unknown>).chrome = {
+      permissions: {
+        contains: vi.fn(async () => false),
+        request: async () => {
+          throw new Error('This function must be called during a user gesture')
+        },
+      },
+    }
+    await expect(requestPageNoticePermissionFromChrome()).resolves.toBe(false)
+  })
+})
+
+describe('verifyPageNoticePermission', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('returns immediately when the grant is already visible', async () => {
+    const contains = vi.fn(async () => true)
+    await expect(verifyPageNoticePermission({ contains, request: vi.fn() })).resolves.toBe(true)
+    expect(contains).toHaveBeenCalledTimes(1)
+  })
+
+  it('polls until contains reflects the grant that request reported', async () => {
+    vi.useFakeTimers()
+    let granted = false
+    const contains = vi.fn(async () => granted)
+    const promise = verifyPageNoticePermission(
+      { contains, request: vi.fn() },
+      5,
+      400,
+    )
+
+    await vi.advanceTimersByTimeAsync(399)
+    expect(contains).toHaveBeenCalledTimes(1)
+
+    granted = true
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(promise).resolves.toBe(true)
+    expect(contains.mock.calls.length).toBeGreaterThan(1)
+  })
+
+  it('gives up after the bounded attempts', async () => {
+    vi.useFakeTimers()
+    const contains = vi.fn(async () => false)
+    const promise = verifyPageNoticePermission(
+      { contains, request: vi.fn() },
+      3,
+      400,
+    )
+    await vi.advanceTimersByTimeAsync(400 * 3)
+    await expect(promise).resolves.toBe(false)
+    expect(contains).toHaveBeenCalledTimes(4)
+  })
+
+  it('treats a missing permissions API as unverified', async () => {
+    await expect(verifyPageNoticePermission(null, 1, 0)).resolves.toBe(false)
+  })
+
+  it('exposes the recheck defaults used by the UI', () => {
+    expect(PERMISSION_RECHECK_ATTEMPTS).toBe(15)
+    expect(PERMISSION_RECHECK_DELAY_MS).toBe(500)
   })
 })
 

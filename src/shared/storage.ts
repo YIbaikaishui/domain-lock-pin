@@ -15,6 +15,8 @@ import {
 export const CONFIG_KEY = 'domainLockPin.config'
 /** Set once the first-run guide on the options page has been completed or skipped. */
 export const ONBOARDING_KEY = 'domainLockPin.onboardingCompleted'
+/** Set once the user has dismissed the one-time page-notice permission guide. */
+export const NOTICE_GUIDE_DISMISSED_KEY = 'domainLockPin.noticeGuideDismissed'
 
 export interface StorageArea {
   get(keys: string | string[] | null): Promise<Record<string, unknown>>
@@ -227,6 +229,21 @@ export async function saveOnboardingCompleted(
   completed = true,
 ): Promise<void> {
   await area.set({ [ONBOARDING_KEY]: completed })
+}
+
+/** Whether the one-time page-notice permission guide has been dismissed. */
+export async function loadNoticeGuideDismissed(
+  area: StorageArea,
+): Promise<boolean> {
+  const stored = await area.get(NOTICE_GUIDE_DISMISSED_KEY)
+  return stored[NOTICE_GUIDE_DISMISSED_KEY] === true
+}
+
+export async function saveNoticeGuideDismissed(
+  area: StorageArea,
+  dismissed = true,
+): Promise<void> {
+  await area.set({ [NOTICE_GUIDE_DISMISSED_KEY]: dismissed })
 }
 
 /** The real Chrome storage area, guarded so tests can import this module. */

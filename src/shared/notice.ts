@@ -13,6 +13,9 @@ export const NOTICE_FADE_MS = 300
 export const NOTICE_ELEMENT_ID = 'domain-lock-pin-notice'
 /** How long to wait for the restored tab to finish loading before giving up. */
 export const RESTORE_COMPLETE_TIMEOUT_MS = 10_000
+/** Bounded re-check of `contains` while a freshly granted permission propagates. */
+export const PERMISSION_RECHECK_ATTEMPTS = 15
+export const PERMISSION_RECHECK_DELAY_MS = 500
 
 export interface PermissionQuery {
   origins?: string[]
@@ -198,6 +201,51 @@ export async function requestPageNoticePermission(
   } catch {
     return false
   }
+}
+
+/**
+ * Requests `<all_urls>` through the live `chrome.permissions` namespace.
+ *
+ * Call this synchronously from the click handler: Chrome drops the user
+ * gesture at the first `await`, and a request made without it resolves
+ * `false` without ever showing the prompt. The property chain is kept on
+ * `chrome.permissions` (instead of extracting the object first) so the built
+ * bundle still contains a `permissions.request` call.
+ */
+export async function requestPageNoticePermissionFromChrome(): Promise<boolean> {
+  if (typeof chrome === 'undefined' || !chrome.permissions?.request) {
+    return false
+  }
+  try {
+    return await chrome.permissions.request({ origins: [ALL_URLS_ORIGIN] })
+  } catch {
+    return false
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Confirms the grant after a request.
+ *
+ * `permissions.request` may resolve before `permissions.contains` reflects the
+ * new grant (observed taking seconds while the service worker cold-starts), so
+ * poll a bounded number of times instead of trusting the request's return
+ * value or optimistically flipping the UI.
+ */
+export async function verifyPageNoticePermission(
+  permissions: NoticePermissions | null,
+  attempts: number = PERMISSION_RECHECK_ATTEMPTS,
+  delayMs: number = PERMISSION_RECHECK_DELAY_MS,
+): Promise<boolean> {
+  if (await hasPageNoticePermission(permissions)) return true
+  for (let i = 0; i < attempts; i += 1) {
+    await sleep(delayMs)
+    if (await hasPageNoticePermission(permissions)) return true
+  }
+  return false
 }
 
 /**

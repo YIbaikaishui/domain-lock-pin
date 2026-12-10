@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "标签防跳出锁 Domain Lock Pin",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "把置顶标签钉在它的主域名上：误点的站外链接自动弹回原页，并在新标签打开，不打断你的浏览。",
   "permissions": [
     "tabs",

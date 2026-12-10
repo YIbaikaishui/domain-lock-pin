@@ -9,7 +9,8 @@
 import {
   chromePermissions,
   hasPageNoticePermission,
-  requestPageNoticePermission,
+  requestPageNoticePermissionFromChrome,
+  verifyPageNoticePermission,
 } from '../shared/notice'
 import {
   DEFAULT_CONFIG,
@@ -23,10 +24,12 @@ import {
   addWhitelistEntry,
   chromeStorageArea,
   loadConfig,
+  loadNoticeGuideDismissed,
   loadOnboardingCompleted,
   removeDomainRule,
   removeWhitelistEntry,
   saveConfig,
+  saveNoticeGuideDismissed,
   saveOnboardingCompleted,
   setDefaultPolicy,
   updateDomainRule,
@@ -36,6 +39,10 @@ import {
 interface OptionsState {
   config: LockConfig
   noticeEnabled: boolean
+  /** A permission request is in flight; keep the button from flipping early. */
+  noticePending: boolean
+  /** The one-time permission guide has been dismissed. */
+  guideDismissed: boolean
   onboardingCompleted: boolean
 }
 
@@ -65,6 +72,8 @@ const area: StorageArea = chromeStorageArea()
 const state: OptionsState = {
   config: { ...DEFAULT_CONFIG },
   noticeEnabled: false,
+  noticePending: false,
+  guideDismissed: false,
   onboardingCompleted: true,
 }
 
@@ -456,32 +465,93 @@ function whitelistCard(config: LockConfig): HTMLElement {
 /* --------------------------- page notice --------------------------- */
 
 function noticeCard(): HTMLElement {
-  const card = el('section', 'card notice-row')
+  const fullGuide = !state.noticeEnabled && !state.guideDismissed
+  const card = el(
+    'section',
+    fullGuide ? 'card notice-row notice-guide' : 'card notice-row',
+  )
 
   const copy = el('div', 'notice-copy')
+  copy.append(el('strong', undefined, '页面内提示'))
   copy.append(
-    el('strong', undefined, '页面内提示'),
-    el('span', undefined, '弹回锁定页时在右下角提示一句，避免误以为浏览器故障。'),
+    el(
+      'span',
+      undefined,
+      fullGuide
+        ? '开启后，外链弹回锁定页时会在右下角提示一句，免得误以为浏览器故障。需要授予「读取所有网站」权限，只用于显示这句提示，不上传任何数据。'
+        : '弹回锁定页时在右下角提示一句，避免误以为浏览器故障。',
+    ),
   )
   card.append(copy)
 
   if (state.noticeEnabled) {
     card.append(el('span', 'pill', '已开启'))
-  } else {
-    const enable = button('开启页面内提示', 'primary')
-    enable.addEventListener('click', () => {
-      void enablePageNotice()
-    })
-    card.append(enable)
+    return card
   }
+  if (state.noticePending) {
+    card.append(el('span', 'pill pending', '请求中…'))
+    return card
+  }
+
+  const actions = el('div', 'notice-actions')
+  const enable = button('开启页面内提示', 'primary')
+  enable.addEventListener('click', () => enablePageNotice())
+  actions.append(enable)
+  if (fullGuide) {
+    const dismiss = button('暂不开启', 'ghost')
+    dismiss.addEventListener('click', () => void dismissNoticeGuide())
+    actions.append(dismiss)
+  }
+  card.append(actions)
   return card
 }
 
-async function enablePageNotice(): Promise<void> {
-  const granted = await requestPageNoticePermission(chromePermissions())
-  state.noticeEnabled = granted
-  if (!granted) message = '未获得页面访问权限，页面内提示保持关闭。'
+/**
+ * Starts the optional-permission request.
+ *
+ * Chrome consumes the user gesture at the first `await`, so the request is
+ * fired synchronously here, before any render or storage work. The pending
+ * flag keeps the UI from showing "enabled" until the grant is confirmed.
+ */
+function enablePageNotice(): void {
+  if (state.noticePending) return
+  const request = requestPageNoticePermissionFromChrome()
+  state.noticePending = true
+  message = ''
   render()
+  void settleNoticeRequest(request)
+}
+
+async function settleNoticeRequest(request: Promise<boolean>): Promise<void> {
+  let granted = false
+  try {
+    granted = await request
+  } catch {
+    granted = false
+  }
+  const permissions = chromePermissions()
+  // A granted request can reach `contains` seconds later (service worker
+  // cold start), so poll instead of trusting the return value. A denial is
+  // reported immediately.
+  const confirmed = granted
+    ? await verifyPageNoticePermission(permissions)
+    : await hasPageNoticePermission(permissions)
+  state.noticePending = false
+  state.noticeEnabled = confirmed
+  message = confirmed
+    ? ''
+    : '未获得页面访问权限，页面内提示保持关闭。可在扩展详情页手动开启「网站访问权限」。'
+  render()
+}
+
+async function dismissNoticeGuide(): Promise<void> {
+  state.guideDismissed = true
+  render()
+  try {
+    await saveNoticeGuideDismissed(area)
+  } catch {
+    // Best effort: the guide may reappear next launch, which is harmless.
+  }
 }
 
 /* --------------------------- render --------------------------- */
@@ -500,6 +570,11 @@ function render(): void {
 
   if (!state.onboardingCompleted) root.append(guideCard())
 
+  // Keep the one-time permission guide near the top so it is visible on first
+  // entry; once granted or dismissed it collapses into the setting row.
+  const noticeOnTop = !state.noticeEnabled && !state.guideDismissed
+  if (noticeOnTop) root.append(noticeCard())
+
   if (message) {
     root.append(el('div', 'error', message))
     message = ''
@@ -510,8 +585,8 @@ function render(): void {
     rulesCard(state.config),
     togglesCard(state.config),
     whitelistCard(state.config),
-    noticeCard(),
   )
+  if (!noticeOnTop) root.append(noticeCard())
   root.append(
     el(
       'footer',
@@ -523,14 +598,17 @@ function render(): void {
 
 async function init(): Promise<void> {
   try {
-    const [config, onboardingCompleted, noticeEnabled] = await Promise.all([
-      loadConfig(area),
-      loadOnboardingCompleted(area),
-      hasPageNoticePermission(chromePermissions()),
-    ])
+    const [config, onboardingCompleted, noticeEnabled, guideDismissed] =
+      await Promise.all([
+        loadConfig(area),
+        loadOnboardingCompleted(area),
+        hasPageNoticePermission(chromePermissions()),
+        loadNoticeGuideDismissed(area),
+      ])
     state.config = config
     state.onboardingCompleted = onboardingCompleted
     state.noticeEnabled = noticeEnabled
+    state.guideDismissed = guideDismissed
   } catch (error) {
     message = error instanceof Error ? error.message : '读取配置失败。'
   }

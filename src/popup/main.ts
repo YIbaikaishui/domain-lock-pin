@@ -8,7 +8,8 @@
 import {
   chromePermissions,
   hasPageNoticePermission,
-  requestPageNoticePermission,
+  requestPageNoticePermissionFromChrome,
+  verifyPageNoticePermission,
 } from '../shared/notice'
 import {
   parseUrl,
@@ -19,8 +20,10 @@ import {
 import {
   chromeStorageArea,
   loadConfig,
+  loadNoticeGuideDismissed,
   lockTabId,
   saveConfig,
+  saveNoticeGuideDismissed,
   unlockTabId,
 } from '../shared/storage'
 
@@ -32,6 +35,10 @@ interface State {
   tab: chrome.tabs.Tab | null
   /** Whether the optional `<all_urls>` permission is granted. */
   noticeEnabled: boolean
+  /** A permission request is in flight; keep the button from flipping early. */
+  noticePending: boolean
+  /** The one-time permission guide has been dismissed. */
+  guideDismissed: boolean
 }
 
 let state: State = {
@@ -46,6 +53,8 @@ let state: State = {
   },
   tab: null,
   noticeEnabled: false,
+  noticePending: false,
+  guideDismissed: false,
 }
 
 let notice = ''
@@ -72,11 +81,52 @@ async function persist(next: LockConfig): Promise<void> {
   render()
 }
 
-async function enablePageNotice(): Promise<void> {
-  const granted = await requestPageNoticePermission(chromePermissions())
-  state.noticeEnabled = granted
-  if (!granted) notice = '未获得页面访问权限，页面内提示保持关闭。'
+/**
+ * Starts the optional-permission request.
+ *
+ * Chrome consumes the user gesture at the first `await`, so the request is
+ * fired synchronously here, before any render or storage work. The pending
+ * flag keeps the UI from showing "enabled" until the grant is confirmed.
+ */
+function enablePageNotice(): void {
+  if (state.noticePending) return
+  const request = requestPageNoticePermissionFromChrome()
+  state.noticePending = true
+  notice = ''
   render()
+  void settleNoticeRequest(request)
+}
+
+async function settleNoticeRequest(request: Promise<boolean>): Promise<void> {
+  let granted = false
+  try {
+    granted = await request
+  } catch {
+    granted = false
+  }
+  const permissions = chromePermissions()
+  // A granted request can reach `contains` seconds later (service worker
+  // cold start), so poll instead of trusting the return value. A denial is
+  // reported immediately.
+  const confirmed = granted
+    ? await verifyPageNoticePermission(permissions)
+    : await hasPageNoticePermission(permissions)
+  state.noticePending = false
+  state.noticeEnabled = confirmed
+  notice = confirmed
+    ? ''
+    : '未获得页面访问权限，页面内提示保持关闭。可在扩展详情页手动开启「网站访问权限」。'
+  render()
+}
+
+async function dismissNoticeGuide(): Promise<void> {
+  state.guideDismissed = true
+  render()
+  try {
+    await saveNoticeGuideDismissed(area)
+  } catch {
+    // Best effort: the guide may reappear next launch, which is harmless.
+  }
 }
 
 function openOptions(): void {
@@ -180,24 +230,44 @@ function manageButton(): HTMLElement {
 }
 
 function permissionCard(): HTMLElement {
-  const card = el('section', 'card permission-card compact')
+  const fullGuide = !state.noticeEnabled && !state.guideDismissed
+  const card = el(
+    'section',
+    fullGuide ? 'card permission-card guide' : 'card permission-card compact',
+  )
 
   const copy = el('div', 'permission-copy')
+  copy.append(el('strong', undefined, '页面内提示'))
   copy.append(
-    el('strong', undefined, '页面内提示'),
-    el('span', undefined, '弹回时右下角提示一句。'),
+    el(
+      'span',
+      undefined,
+      fullGuide
+        ? '开启后，外链弹回锁定页时会在右下角提示一句，免得误以为浏览器出故障。需要授予「读取所有网站」权限，只用于显示这句提示，不上传任何数据。'
+        : '弹回时右下角提示一句。',
+    ),
   )
   card.append(copy)
 
   if (state.noticeEnabled) {
     card.append(el('span', 'permission-status on', '已开启'))
-  } else {
-    const enable = button('开启页面内提示', 'permission-button')
-    enable.addEventListener('click', () => {
-      void enablePageNotice()
-    })
-    card.append(enable)
+    return card
   }
+  if (state.noticePending) {
+    card.append(el('span', 'permission-status pending', '请求中…'))
+    return card
+  }
+
+  const actions = el('div', 'permission-actions')
+  const enable = button('开启页面内提示', 'permission-button')
+  enable.addEventListener('click', () => enablePageNotice())
+  actions.append(enable)
+  if (fullGuide) {
+    const dismiss = button('暂不开启', 'ghost permission-dismiss')
+    dismiss.addEventListener('click', () => void dismissNoticeGuide())
+    actions.append(dismiss)
+  }
+  card.append(actions)
   return card
 }
 
@@ -223,22 +293,31 @@ function render(): void {
     notice = ''
   }
 
-  root.append(
-    statusCard(state.config),
-    manageButton(),
-    permissionCard(),
-    el('div', 'footer-note', '规则与策略在管理页中配置。'),
-  )
+  // Keep the one-time permission guide at the top so it is visible without
+  // scrolling; once granted or dismissed it collapses into the status row.
+  const noticeOnTop = !state.noticeEnabled && !state.guideDismissed
+  if (noticeOnTop) root.append(permissionCard())
+
+  root.append(statusCard(state.config), manageButton())
+  if (!noticeOnTop) root.append(permissionCard())
+  root.append(el('div', 'footer-note', '规则与策略在管理页中配置。'))
 }
 
 async function init(): Promise<void> {
   try {
-    const [tabs, config, noticeEnabled] = await Promise.all([
+    const [tabs, config, noticeEnabled, guideDismissed] = await Promise.all([
       chrome.tabs.query({ active: true, currentWindow: true }),
       loadConfig(area),
       hasPageNoticePermission(chromePermissions()),
+      loadNoticeGuideDismissed(area),
     ])
-    state = { config, tab: tabs[0] ?? null, noticeEnabled }
+    state = {
+      config,
+      tab: tabs[0] ?? null,
+      noticeEnabled,
+      noticePending: false,
+      guideDismissed,
+    }
   } catch (error) {
     notice = error instanceof Error ? error.message : '读取当前标签页失败。'
   }

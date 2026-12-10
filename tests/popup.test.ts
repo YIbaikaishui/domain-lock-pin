@@ -1,23 +1,29 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { CONFIG_KEY } from '../src/shared/storage'
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { ALL_URLS_ORIGIN } from '../src/shared/notice'
+import { CONFIG_KEY, NOTICE_GUIDE_DISMISSED_KEY } from '../src/shared/storage'
 import { DEFAULT_CONFIG, type LockConfig } from '../src/shared/rules'
 
 interface PermissionState {
   granted: boolean
 }
 
+type RequestMode = 'grant' | 'deny' | 'throw' | 'manual'
+
 interface FakeChrome {
   data: Record<string, unknown>
   chrome: unknown
   permissionsState: PermissionState
   openOptionsPage: ReturnType<typeof vi.fn>
+  request: Mock<[], Promise<boolean>>
+  resolveRequest: (granted: boolean) => void
 }
 
 function installFakeChrome(
   tab: Record<string, unknown>,
   granted = false,
   seed: Record<string, unknown> = {},
+  requestMode: RequestMode = 'grant',
 ): FakeChrome {
   const data: Record<string, unknown> = { ...seed }
   const local = {
@@ -33,14 +39,28 @@ function installFakeChrome(
     },
   }
   const permissionsState: PermissionState = { granted }
+  let pendingResolve: ((granted: boolean) => void) | undefined
+  const request = vi.fn(async () => {
+    if (requestMode === 'throw') {
+      throw new Error('This function must be called during a user gesture')
+    }
+    if (requestMode === 'deny') return false
+    if (requestMode === 'manual') {
+      return new Promise<boolean>((resolve) => {
+        pendingResolve = (grantedResult) => {
+          if (grantedResult) permissionsState.granted = true
+          resolve(grantedResult)
+        }
+      })
+    }
+    permissionsState.granted = true
+    return true
+  })
   const permissions = {
     async contains() {
       return permissionsState.granted
     },
-    async request() {
-      permissionsState.granted = true
-      return true
-    },
+    request,
   }
   const openOptionsPage = vi.fn()
   const chrome = {
@@ -50,7 +70,14 @@ function installFakeChrome(
     runtime: { openOptionsPage },
   }
   ;(globalThis as Record<string, unknown>).chrome = chrome
-  return { data, chrome, permissionsState, openOptionsPage }
+  return {
+    data,
+    chrome,
+    permissionsState,
+    openOptionsPage,
+    request,
+    resolveRequest: (result: boolean) => pendingResolve?.(result),
+  }
 }
 
 function configSeed(patch: Partial<LockConfig> = {}): Record<string, unknown> {
@@ -223,9 +250,99 @@ describe('popup quick panel', () => {
     buttonByText('开启页面内提示')?.click()
     await new Promise((resolve) => setTimeout(resolve, 0))
 
+    expect(fake.request).toHaveBeenCalledWith({ origins: [ALL_URLS_ORIGIN] })
     expect(fake.permissionsState.granted).toBe(true)
     expect(appText()).toContain('已开启')
     expect(buttonByText('开启页面内提示')).toBeUndefined()
+  })
+
+  it('shows a pending state and does not flip to enabled before the slow request settles', async () => {
+    const fake = installFakeChrome(
+      { id: 3, pinned: true, url: 'https://example.com', title: 'E' },
+      false,
+      {},
+      'manual',
+    )
+    await renderPopup()
+
+    buttonByText('开启页面内提示')?.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(fake.request).toHaveBeenCalledTimes(1)
+    expect(appText()).toContain('请求中…')
+    expect(appText()).not.toContain('已开启')
+    expect(buttonByText('开启页面内提示')).toBeUndefined()
+
+    fake.resolveRequest(true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(appText()).toContain('已开启')
+  })
+
+  it('stays off and explains the denial when the user refuses', async () => {
+    const fake = installFakeChrome(
+      { id: 3, pinned: true, url: 'https://example.com', title: 'E' },
+      false,
+      {},
+      'deny',
+    )
+    await renderPopup()
+
+    buttonByText('开启页面内提示')?.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(fake.permissionsState.granted).toBe(false)
+    expect(appText()).not.toContain('已开启')
+    expect(appText()).toContain('未获得页面访问权限')
+    expect(buttonByText('开启页面内提示')).toBeTruthy()
+  })
+
+  it('explains the permission guide on first use and can dismiss it once', async () => {
+    const fake = installFakeChrome(
+      { id: 3, pinned: true, url: 'https://example.com', title: 'E' },
+      false,
+    )
+    await renderPopup()
+
+    expect(document.querySelector('.permission-card.guide')).not.toBeNull()
+    expect(appText()).toContain('读取所有网站')
+    expect(buttonByText('暂不开启')).toBeTruthy()
+
+    buttonByText('暂不开启')?.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(document.querySelector('.permission-card.guide')).toBeNull()
+    expect(fake.data[NOTICE_GUIDE_DISMISSED_KEY]).toBe(true)
+    // The compact prompt still offers the action.
+    expect(buttonByText('开启页面内提示')).toBeTruthy()
+  })
+
+  it('does not repeat the guide once it was dismissed', async () => {
+    installFakeChrome(
+      { id: 3, pinned: true, url: 'https://example.com', title: 'E' },
+      false,
+      { [NOTICE_GUIDE_DISMISSED_KEY]: true },
+    )
+    await renderPopup()
+
+    expect(document.querySelector('.permission-card.guide')).toBeNull()
+    expect(buttonByText('开启页面内提示')).toBeTruthy()
+  })
+
+  it('recovers from a request that throws without a user gesture', async () => {
+    installFakeChrome(
+      { id: 3, pinned: true, url: 'https://example.com', title: 'E' },
+      false,
+      {},
+      'throw',
+    )
+    await renderPopup()
+
+    buttonByText('开启页面内提示')?.click()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(appText()).toContain('未获得页面访问权限')
+    expect(buttonByText('开启页面内提示')).toBeTruthy()
   })
 
   it('shows the permission as already enabled when granted', async () => {

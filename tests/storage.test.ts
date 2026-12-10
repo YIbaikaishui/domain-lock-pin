@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   CONFIG_KEY,
+  NOTICE_GUIDE_DISMISSED_KEY,
   ONBOARDING_KEY,
   addDomainRule,
   addWhitelistEntry,
   createMemoryArea,
   loadConfig,
+  loadNoticeGuideDismissed,
   loadOnboardingCompleted,
   lockDomain,
   lockTabId,
@@ -13,6 +15,7 @@ import {
   removeDomainRule,
   removeWhitelistEntry,
   saveConfig,
+  saveNoticeGuideDismissed,
   saveOnboardingCompleted,
   setDefaultPolicy,
   unlockDomain,
@@ -173,5 +176,18 @@ describe('onboarding marker', () => {
     await saveOnboardingCompleted(area)
     expect(await loadOnboardingCompleted(area)).toBe(true)
     expect(await area.get(ONBOARDING_KEY)).toHaveProperty(ONBOARDING_KEY, true)
+  })
+})
+
+describe('page-notice permission guide marker', () => {
+  it('is false until the guide is dismissed, then stays dismissed', async () => {
+    const area = createMemoryArea()
+    expect(await loadNoticeGuideDismissed(area)).toBe(false)
+    await saveNoticeGuideDismissed(area)
+    expect(await loadNoticeGuideDismissed(area)).toBe(true)
+    expect(await area.get(NOTICE_GUIDE_DISMISSED_KEY)).toHaveProperty(
+      NOTICE_GUIDE_DISMISSED_KEY,
+      true,
+    )
   })
 })
