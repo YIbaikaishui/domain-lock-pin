@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>标签防跳出锁 · 别让一个链接冲走你的工作页</title>
+<style>
+  :root{--bg:#f7f8f9;--surface:#fff;--fg:#16191d;--muted:#5d6672;--line:#e2e6ea;--accent:#4338ca;--accent-soft:#eef0fd}
+  @media(prefers-color-scheme:dark){:root{--bg:#121417;--surface:#1a1d21;--fg:#e8eaed;--muted:#9aa3ad;--line:#2a2f35;--accent:#818cf8;--accent-soft:#26264a}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.75 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+  .wrap{max-width:860px;margin:0 auto;padding:56px 20px 80px}
+  .row{display:flex;align-items:center;gap:14px}
+  .logo{width:52px;height:52px;border-radius:13px}
+  .tag{color:var(--accent);font-weight:650;font-size:12.5px;letter-spacing:.09em}
+  h1{font-size:clamp(26px,5vw,36px);line-height:1.25;letter-spacing:-.015em;margin:10px 0 0;text-wrap:balance}
+  .lede{color:var(--muted);font-size:16.5px;max-width:56ch;margin:14px 0 0}
+  .cta{display:inline-flex;align-items:center;gap:10px;background:var(--accent);color:#fff;text-decoration:none;font-weight:650;border-radius:11px;padding:13px 22px;margin:26px 0 8px}
+  .cta small{font-weight:400;opacity:.85}
+  .alt{color:var(--muted);font-size:13px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:40px}
+  .feat{background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:18px 20px}
+  .feat b{display:block;font-size:15px;margin-bottom:4px}
+  .feat span{color:var(--muted);font-size:13.5px;line-height:1.6}
+  .shot{margin-top:44px;background:var(--surface);border:1px solid var(--line);border-radius:15px;padding:22px}
+  .shot img{max-width:100%;border-radius:9px;border:1px solid var(--line);display:block;margin:0 auto}
+  .cap{color:var(--muted);font-size:13px;margin-top:14px;text-align:center}
+  h2{font-size:19px;margin:48px 0 14px}
+  ol,ul{padding-left:22px;margin:10px 0}
+  li{margin:8px 0}
+  code{background:var(--accent-soft);color:var(--fg);border-radius:5px;padding:2px 7px;font-size:13.5px}
+  .faq dt{font-weight:650;margin-top:18px}
+  .faq dd{color:var(--muted);margin:4px 0 0}
+  footer{color:var(--muted);font-size:12.5px;margin-top:56px;border-top:1px solid var(--line);padding-top:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="row"><img class="logo" src="icon.png" alt="标签防跳出锁图标"><div class="tag">CHROME / EDGE 扩展 · 全程本地运行</div></div>
+  <h1>别让一个链接，冲走你的工作页</h1>
+  <p class="lede">搜索页、文档、网课、仪表盘——你把一个标签当工作台用，结果在里面点了个链接，整页被带走，只能一路后退。<strong>标签防跳出锁</strong>让标签钉在自己的网站上：<strong>当前页自动弹回，链接开到新标签。</strong></p>
+  <a class="cta" href="domain-lock-pin-v0.2.2.zip" download>下载 v0.2.2 <small>zip · 44 KB · 2026-12-10</small></a>
+  <div class="alt">Chrome / Edge / 任何 Chromium 内核浏览器。免费，无需注册。</div>
+
+  <div class="grid">
+    <div class="feat"><b>搜索页不再被吃掉</b><span>锁住搜索结果页，点结果自动开新标签，搜索页永远还在</span></div>
+    <div class="feat"><b>管理页配策略</b><span>默认拦截 / 放行一键切换，按来源域名加规则，子域名匹配可开关</span></div>
+    <div class="feat"><b>弹回有提示</b><span>右下角一句「已弹回锁定页 · 链接已开到新标签」，不用怀疑浏览器坏了</span></div>
+    <div class="feat"><b>子域名算一家</b><span>docs.example.com 和 example.com 默认视为同一个站</span></div>
+  </div>
+
+  <div class="shot">
+    <img src="notice.png" alt="标签防跳出锁：站外点击被弹回，右下角浮出提示">
+    <div class="cap">点到站外链接：页面自动弹回，链接开到新标签，右下角一句提示不吓人</div>
+  </div>
+
+  <h2>安装（3 步，约 1 分钟）</h2>
+  <ol>
+    <li>解压 zip 包</li>
+    <li>浏览器地址栏输入 <code>chrome://extensions</code>（Edge 是 <code>edge://extensions</code>）回车</li>
+    <li>开右上角「开发者模式」→「加载已解压的扩展程序」→ 选解压出的文件夹。装完把紫色锁图标用图钉固定到工具栏</li>
+  </ol>
+
+  <h2>典型场景</h2>
+  <ul>
+    <li>查资料：锁住搜索页，点开的每个结果都进新标签，思路不断</li>
+    <li>看文档时手滑点到外链：文档页弹回来，外链进新标签</li>
+    <li>上网课点到广告：课程页弹回来</li>
+  </ul>
+
+  <h2>常见问题</h2>
+  <dl class="faq">
+    <dt>会不会重定向死循环？</dt>
+    <dd>不会。同一"标签 + 目标"短时间只拦一次，被拦的目标不会成为新的锁定基准。</dd>
+    <dt>会上传数据吗？</dt>
+    <dd>不会。只在你电脑上存一份开关和白名单配置，插件没有任何网络请求。</dd>
+  </dl>
+
+  <footer>Domain Lock Pin v0.2.2（新版：策略管理页 · 页内提示 · 首次引导） · Manifest V3 · 开源，源码含完整测试。遇到问题或想要新功能，欢迎反馈。</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>标签防跳出锁 v0.2.2 · 使用说明</title>
+<style>body{max-width:720px;margin:40px auto;padding:0 20px;font:15px/1.8 -apple-system,"PingFang SC",sans-serif;color:#1c2128}h1{font-size:24px}h2{font-size:18px;margin-top:32px}code{background:#eef2f5;padding:2px 7px;border-radius:5px}ol{padding-left:22px}li{margin:8px 0}</style></head><body>
+<h1>标签防跳出锁 Domain Lock Pin v0.2.2</h1>
+<p>把标签钉在自己的网站上：锁定的页面点到站外链接时自动弹回原页，链接开到新标签，思路不断。</p>
+<h2>安装（3 步）</h2>
+<ol>
+<li>解压 zip 包</li>
+<li>地址栏输入 <code>chrome://extensions</code>（Edge 是 <code>edge://extensions</code>）回车</li>
+<li>开右上角「开发者模式」→「加载已解压的扩展程序」→ 选解压出的文件夹，把图标固定到工具栏</li>
+</ol>
+<h2>怎么用</h2>
+<ol>
+<li><b>首次引导</b>：第一次打开弹窗或管理页有 3 步引导，选好默认策略（拦截 / 放行）即可</li>
+<li><b>锁标签</b>：在弹窗里点「锁定当前标签」；固定标签默认自动锁定</li>
+<li><b>管理页</b>：弹窗里点「打开管理页」，可配默认策略、按来源域名规则（拦截/放行）、允许子域名</li>
+<li><b>页内提示</b>：弹窗里点「开启页面内提示」授权后，弹回时右下角会浮出一句「已弹回锁定页 · 链接已开到新标签」</li>
+</ol>
+<h2>权限说明</h2>
+<p><code>tabs</code>：知道当前标签页网址与导航，用于锁定判定。<br><code>webNavigation</code>：在页面离开锁定域名的瞬间拦下并弹回。<br>页内提示所需的「读取所有网站」为可选权限，点「开启页面内提示」才申请，可随时收回。</p>
+<h2>隐私</h2>
+<p>只在本机存一份开关与规则配置，无账号、无后端、无任何网络上报。</p>
+</body></html>
