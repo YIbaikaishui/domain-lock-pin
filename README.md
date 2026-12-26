@@ -1,3 +1,5 @@
+<img src="assets/readme/hero.svg" width="100%" alt="Domain Lock Pin: pinned tabs stay on their own domain">
+
 # Domain Lock Pin
 
 A tiny Chrome extension (Manifest V3) that keeps a pinned tab on its own site.
@@ -63,3 +65,14 @@ Permissions: `tabs`, `webNavigation`, `storage` — nothing else.
 - Pinned tab tracking is in-memory in the service worker and rebuilt from tab
   events; a worker restart falls back to the tab's current URL.
 - No options page, sync, or per-site rules beyond the flat whitelist.
+
+## Privacy
+
+Everything the extension knows lives in `chrome.storage.local` on your machine.
+No analytics, no remote config, no network requests — the only host it ever
+talks to is the tab it is restoring.
+
+## License
+
+MIT — see [LICENSE](./LICENSE).
+
