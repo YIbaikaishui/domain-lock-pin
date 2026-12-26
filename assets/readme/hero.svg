@@ -5,13 +5,14 @@
       <stop offset="1" stop-color="#F59E0B" stop-opacity="0"/>
     </linearGradient>
   </defs>
+  <title>Domain Lock Pin</title>
   <rect width="1200" height="240" fill="#0B1220"/>
   <rect x="0" y="0" width="1200" height="240" fill="url(#fade)"/>
   <rect x="0" y="237" width="1200" height="3" fill="#F59E0B" opacity="0.7"/>
 
   <text x="56" y="86" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="46" font-weight="700" fill="#E8EFFA">Domain Lock Pin</text>
   <text x="58" y="128" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="20" fill="#93A4BF">A pinned tab can never drift to another site.</text>
-  <text x="58" y="186" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#F59E0B">pinned.example.com &rarr; blocked: other.example.com</text>
+  <text x="58" y="186" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#F59E0B">pinned.example.com → blocked: other.example.com</text>
 
   <rect x="716" y="36" width="436" height="168" rx="16" fill="#111A2E" stroke="#22304A" stroke-width="1.5"/>
   <g>
@@ -24,6 +25,6 @@
   </g>
   <g>
     <text x="748" y="158" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="20" fill="#7F92AE">result</text>
-    <text x="748" y="180" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="24" fill="#DCE7F7">new tab &middot; origin restored</text>
+    <text x="748" y="180" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="24" fill="#DCE7F7">new tab · origin restored</text>
   </g>
 </svg>
